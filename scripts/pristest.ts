@@ -34,7 +34,7 @@ import {
   VINDU_M2,
   DOR_BREDDE_M,
 } from '@/lib/mengde'
-import { verifiserPris, tekstNevnerPrisen } from '@/lib/ai'
+import { verifiserPris, tekstNevnerPrisen, genererTilbud } from '@/lib/ai'
 import { tilPdfTekst } from '@/lib/pdftekst'
 import { formatKr, maanedNokkel, formatMaaned } from '@/lib/format'
 import { lesTilgangsliste, harTilgang } from '@/lib/tilgang'
@@ -811,6 +811,53 @@ sjekk('entydige enheter trenger ikke flatevalg',
 sjekk('punkt og stk spiser ingen flate',
   flatenTil('punkt') === null && flatenTil('stk') === null)
 
-const ANTALL = 165
-console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
-process.exit(feil === 0 ? 0 : 1)
+// ---------------------------------------------------------------------------
+// Mva i tilbudet
+// ---------------------------------------------------------------------------
+//
+// Tilbudet oppga prisen eks. mva uten aa si det. En privatkunde leste den som
+// sluttpris, og fakturaen kom 25 % hoyere. Oppdaget 2026-12-23 paa et testtilbud.
+// Pakket i en funksjon: skriptet kjores som CJS, der toppnivaa-await ikke gaar.
+async function mvaTester() {
+  const vanligeMellomrom = (s: string) => s.replace(/[\u00a0\u202f]/g, ' ')
+  const jobb = {
+    jobbType: 'Maler',
+    timepris: 600,
+    linjer: [
+      { operasjonId: 'maler_sparkling', antall: 38.5 },
+      { operasjonId: 'maler_vegg', antall: 38.5 },
+      { operasjonId: 'maler_tak', antall: 20 },
+      { operasjonId: 'maler_listverk', antall: 17.1 },
+    ],
+  }
+  delete process.env.OPENAI_API_KEY
+
+  const paaToppen = await genererTilbud(jobb, { sats: 25, inkludert: false })
+  const t1 = vanligeMellomrom(paaToppen.tilbudstekst)
+  sjekk('tilbudet viser totalen kunden betaler, inkl. mva', t1.includes('Samlet fastpris inkl. mva: kr 22 782,50'))
+  sjekk('tilbudet viser mva-belopet', t1.includes('Mva 25 %: kr 4 556,50'))
+  sjekk('tilbudet viser summen eks. mva', t1.includes('Sum eks. mva: kr 18 226,-'))
+  sjekk('linjeprisene merkes eks. mva', t1.includes('Omfang (priser eks. mva):'))
+  // Fakturaen regner mva av resultat.pris. Ble den inkl. mva, fikk kunden mva to ganger.
+  sjekk('prisen som lagres er fortsatt eks. mva', paaToppen.pris === 18226, String(paaToppen.pris))
+
+  const bakt = await genererTilbud(jobb, { sats: 25, inkludert: true })
+  const t2 = vanligeMellomrom(bakt.tilbudstekst)
+  sjekk('mva inkludert: totalen er prisen selv', t2.includes('Samlet fastpris inkl. mva: kr 18 226,-'))
+  sjekk('mva inkludert: linjene merkes inkl. mva', t2.includes('Omfang (priser inkl. mva):'))
+
+  const uten = await genererTilbud(jobb, { sats: 0, inkludert: false })
+  const t3 = vanligeMellomrom(uten.tilbudstekst)
+  sjekk('uten mva-sats: teksten sier at mva ikke er lagt til', t3.includes('Det er ikke lagt til mva på prisen.'))
+  sjekk('uten mva-sats: ingen total inkl. mva', !t3.includes('inkl. mva'))
+
+  // AI-teksten maa gjengi totalen kunden betaler, ogsaa naar den har ore.
+  sjekk('AI-tekst med ore godtas', tekstNevnerPrisen('Totalt kr 22 782,50 inkl. mva', 22782.5))
+  sjekk('AI-tekst med bare netto avvises', !tekstNevnerPrisen('Totalt kr 18 226,-', 22782.5))
+}
+
+mvaTester().then(() => {
+  const ANTALL = 186
+  console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
+  process.exit(feil === 0 ? 0 : 1)
+})

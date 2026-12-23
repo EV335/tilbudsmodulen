@@ -5,6 +5,7 @@ import { genererTilbud, TilbudInput } from '@/lib/ai'
 import { hentOperasjon, TilbudLinjeInput } from '@/lib/priser'
 import type { Rom } from '@/lib/mengde'
 import { lesTall } from '@/lib/tall'
+import { supabase } from '@/lib/supabase'
 
 // Rommene lagres med tilbudet og skrives ut i teksten kunden leser. De rores
 // ikke av utregningen — antallene staar allerede paa linjene — men de kommer
@@ -131,7 +132,20 @@ export async function POST(req: NextRequest) {
       rom: lesRom(body.rom),
     }
 
-    const result = await genererTilbud(input)
+    // Samme kilde som fakturaen: satsen hentes fra firmaet, aldri fra klienten.
+    // Feiler oppslaget, stopper vi. Et tilbud som stille mangler mva er feilen
+    // denne koden finnes for aa hindre.
+    const { data: firma, error: firmafeil } = await supabase
+      .from('firma')
+      .select('mva_sats, mva_inkludert_standard')
+      .eq('user_id', session.user.id)
+      .maybeSingle()
+    if (firmafeil) throw firmafeil
+
+    const result = await genererTilbud(input, {
+      sats: Number(firma?.mva_sats ?? 0),
+      inkludert: Boolean(firma?.mva_inkludert_standard),
+    })
     return NextResponse.json(result)
   } catch (err) {
     console.error('Feil i /api/calc:', err)

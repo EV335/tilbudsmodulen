@@ -1,8 +1,9 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { TilbudInput, TilbudResult } from '@/lib/ai'
-import { formatKr } from '@/lib/format'
+import { formatKr, formatTall } from '@/lib/format'
 import { omfangTekst } from '@/lib/priser'
 import { tilPdfTekst } from '@/lib/pdftekst'
 import { useFirma, type Firma } from '@/components/FirmaProvider'
@@ -148,8 +149,26 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
   return (
     <div className="space-y-6">
       <Card>
-        <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">Totalpris</div>
-        <div className="text-5xl md:text-6xl font-black text-blue">{formatKr(resultat.pris)}</div>
+        <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">
+          {resultat.mva?.sats ? 'Totalpris inkl. mva' : 'Totalpris'}
+        </div>
+        <div className="text-5xl md:text-6xl font-black text-blue">
+          {formatKr(resultat.mva?.total ?? resultat.pris)}
+        </div>
+        {resultat.mva && resultat.mva.sats > 0 && (
+          <div className="text-sm text-black/50 mt-2">
+            {formatKr(resultat.mva.grunnlag)} + {formatTall(resultat.mva.sats)} % mva ({formatKr(resultat.mva.mva)})
+          </div>
+        )}
+        {resultat.mva?.sats === 0 && (
+          <div className="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-300 rounded px-3 py-2">
+            Det er ikke lagt til mva. Er firmaet mva-registrert, slå det på under{' '}
+            <Link href="/innstillinger/firma" className="underline font-medium">
+              Mitt firma
+            </Link>{' '}
+            og beregn på nytt.
+          </div>
+        )}
         <div className="text-sm text-black/50 mt-2">
           {input.jobbType} · {omfangTekst(input.jobbType, input.linjer, input.romstorrelseM2)}
           {input.kundenavn ? ` · ${input.kundenavn}` : ''}
