@@ -19,6 +19,7 @@ import {
   jobbmalerFor,
   grupperteOperasjoner,
   hentOperasjon,
+  omfangTekst,
 } from '@/lib/priser'
 import {
   maalOpp,
@@ -748,7 +749,8 @@ const grupperingsfeil = FAGNAVN.filter((fagNavn) => {
 })
 sjekk('grupperingen mister ingen operasjon',
   grupperingsfeil.length === 0, grupperingsfeil.length ? grupperingsfeil.join(', ') : 'alle fag komplette')
-sjekk('maleren deles i flate- og stykkarbeid', grupperteOperasjoner('Maler').length === 2)
+sjekk('maleren deles i flatearbeid, stykkarbeid og fast pris',
+  grupperteOperasjoner('Maler').map((g) => g.navn).join() === 'Flatearbeid,Stykkarbeid,Fast pris per m²')
 sjekk('annet star udelt', grupperteOperasjoner('Annet').length === 1)
 
 // 32) Rommene lagres MED tilbudet og skrives ut i teksten kunden leser.
@@ -851,13 +853,119 @@ async function mvaTester() {
   sjekk('uten mva-sats: teksten sier at mva ikke er lagt til', t3.includes('Det er ikke lagt til mva på prisen.'))
   sjekk('uten mva-sats: ingen total inkl. mva', !t3.includes('inkl. mva'))
 
+  // Maleren, 2026-12-23: kunden skal aldri se timer. Da regner de ut timeprisen.
+  const nevnerTimer = (t: string) => /\d\s*(t|timer?)\b/i.test(t)
+  sjekk('kunden ser ingen timer i tilbudet', !nevnerTimer(t1), t1)
+  sjekk('timene finnes fortsatt for haandverkeren', paaToppen.tidsbrukTimer > 0)
+  sjekk('uten varighet staar det ingen varighetslinje', !t1.includes('varighet'))
+  const medVarighet = await genererTilbud({ ...jobb, varighet: ' 2 uker ' }, { sats: 25, inkludert: false })
+  sjekk('varigheten haandverkeren skriver, kommer med', medVarighet.tilbudstekst.includes('Estimert varighet: 2 uker\n'))
+  const timearbeid = await genererTilbud(
+    { jobbType: 'Annet', timepris: 600, linjer: [{ operasjonId: 'annet_timer', antall: 12 }] },
+    { sats: 0, inkludert: false }
+  )
+  sjekk('timearbeid viser heller ikke timer til kunden', !nevnerTimer(timearbeid.tilbudstekst), timearbeid.tilbudstekst)
+
+  const hel = await genererTilbud({ jobbType: 'Maler', timepris: 600, linjer: stue('helsparkling') }, { sats: 25, inkludert: false })
+  const t4 = vanligeMellomrom(hel.tilbudstekst)
+  sjekk('underlaget staar i tilbudet kunden leser', t4.includes('helsparkling'))
+  sjekk('mva legges paa den faste prisen', t4.includes('Samlet fastpris inkl. mva: kr 25 593,75'), t4)
+  sjekk('fast pris viser heller ikke timer', !nevnerTimer(t4))
+
   // AI-teksten maa gjengi totalen kunden betaler, ogsaa naar den har ore.
   sjekk('AI-tekst med ore godtas', tekstNevnerPrisen('Totalt kr 22 782,50 inkl. mva', 22782.5))
   sjekk('AI-tekst med bare netto avvises', !tekstNevnerPrisen('Totalt kr 18 226,-', 22782.5))
 }
 
-mvaTester().then(() => {
-  const ANTALL = 186
+// ---------------------------------------------------------------------------
+// Fast pris per m2 etter underlag
+// ---------------------------------------------------------------------------
+//
+// Maleren, 2026-12-23: gips 230 kr/m2, helsparkling 350 kr/m2, hele jobben, eks.
+// mva. Han regner ikke i timer. Stua er 38,5 m2 vegg og 20 m2 tak.
+const stue = (type: string, ekstra = {}) =>
+  ['vegg', 'tak'].map((f) => ({ operasjonId: `maler_${type}_${f}`, antall: f === 'vegg' ? 38.5 : 20, ...ekstra }))
+const gips = beregnTilbud('Maler', stue('gips'), 600, 25)
+sjekk('gips: arealet ganger 230', gips.prisKr === 13455, String(gips.prisKr))
+sjekk('helsparkling: arealet ganger 350', beregnTilbud('Maler', stue('helsparkling'), 600, 25).prisKr === 20475)
+sjekk('timepris og margin endrer ikke en fast pris', beregnTilbud('Maler', stue('gips'), 900, 40).prisKr === 13455)
+sjekk('timene endrer ikke en fast pris',
+  beregnTilbud('Maler', stue('gips', { timerPerEnhet: 9 }), 600, 25).prisKr === 13455)
+sjekk('haandverkerens egen pris per m2 gjelder',
+  beregnTilbud('Maler', stue('gips', { fastprisPerEnhet: 200 }), 600, 25).prisKr === 11700)
+sjekk('marginen som vises er den virkelige',
+  gips.kostKr + gips.marginKr === gips.prisKr && Math.abs(gips.marginProsent - (100 * gips.marginKr) / gips.prisKr) < 0.1)
+sjekk('fast pris under kostnaden varsles',
+  beregnTilbud('Maler', stue('gips', { fastprisPerEnhet: 50 }), 600, 25).linjer.every((l) => !!l.advarsel))
+sjekk('fast pris paa null eller mindre gir ingen linje',
+  beregnTilbud('Maler', stue('gips', { fastprisPerEnhet: -5 }), 600, 25).linjer.length === 0)
+sjekk('fast pris kan ikke smugles inn paa andre operasjoner',
+  beregnTilbud('Maler', [{ operasjonId: 'maler_vegg', antall: 10, fastprisPerEnhet: 1 }], 600, 25).prisKr ===
+    beregnTilbud('Maler', [{ operasjonId: 'maler_vegg', antall: 10 }], 600, 25).prisKr)
+
+// ---------------------------------------------------------------------------
+// Bugrunde 2026-12-23
+// ---------------------------------------------------------------------------
+//
+// Databasen byttes ut med en falsk rad i minnet: vi stubber fetch, som
+// supabase-js bruker, og lar den respektere filteret paa status.
+async function fakturaTester() {
+  process.env.SUPABASE_URL = 'http://localhost:9'
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test'
+  const rad: Record<string, unknown> = { id: 'x', status: 'cancelled' }
+  const ekteFetch = globalThis.fetch
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const filter = new URL(String(url)).searchParams.get('status')
+    const treff = !filter || filter.replace(/^in\.\(|\)$/g, '').split(',').includes(String(rad.status))
+    if (treff) Object.assign(rad, JSON.parse(String(init?.body ?? '{}')))
+    return new Response(JSON.stringify(treff ? [rad] : []), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+
+  const { markerFakturaFeilet, settFakturaCheckoutSession } = await import('@/lib/payments')
+
+  // «failed» kan betales paa nytt. Et sent avvist kort aapnet derfor en
+  // kansellert faktura for betaling igjen.
+  await markerFakturaFeilet('x')
+  sjekk('avvist kort gjenaapner ikke en kansellert faktura', rad.status === 'cancelled', String(rad.status))
+  rad.status = 'pending'
+  await markerFakturaFeilet('x')
+  sjekk('avvist kort markerer en ventende faktura som feilet', rad.status === 'failed', String(rad.status))
+
+  // Betales fakturaen i en annen fane mens Stripe svarer, skal den forbli betalt.
+  rad.status = 'paid'
+  let stoppet = false
+  await settFakturaCheckoutSession('x', 'cs_1').catch(() => { stoppet = true })
+  sjekk('ny betaling nedgraderer ikke en betalt faktura', rad.status === 'paid', String(rad.status))
+  sjekk('ny betaling paa en betalt faktura stoppes', stoppet)
+  rad.status = 'draft'
+  await settFakturaCheckoutSession('x', 'cs_2')
+  sjekk('betaling paa et utkast gaar som for', rad.status === 'pending', String(rad.status))
+  globalThis.fetch = ekteFetch
+
+  const { genererFakturaPdf } = await import('@/lib/invoice')
+  const pdf = (await genererFakturaPdf(
+    {
+      id: 'x', invoice_number: 'F-1', user_id: 'u', tilbud_id: null, customer_id: 'c', amount: 1000,
+      currency: 'nok', status: 'draft', payment_type: null, pdf_url: null, stripe_checkout_session_id: null,
+      stripe_payment_intent_id: null, due_date: '2027-01-15', paid_at: null,
+      created_at: '2026-12-31T23:30:00Z', public_token: 't', mva_sats: 25, mva_inkludert: false,
+    },
+    null
+  )).toString('latin1')
+  sjekk('fakturaen kunden faar sier ikke «Utkast»', !pdf.includes('Utkast'))
+  // 23:30 UTC er 00:30 norsk tid. Serveren gaar paa UTC, og daterte fakturaen feil aar.
+  sjekk('fakturaen dateres i norsk tid', pdf.includes('Opprettet: 1.1.2027'))
+  sjekk('forfallsdatoen flytter seg ikke', pdf.includes('15.1.2027'))
+}
+
+sjekk('omfanget skrives med norsk komma',
+  omfangTekst('Maler', [{ operasjonId: 'maler_vegg', antall: 38.5 }]).startsWith('38,5 '))
+
+mvaTester().then(fakturaTester).then(() => {
+  const ANTALL = 212
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })

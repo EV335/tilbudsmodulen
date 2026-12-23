@@ -114,7 +114,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Ugyldig tidsbruk per enhet på en av linjene.' }, { status: 400 })
       }
 
-      linjer.push({ operasjonId, antall, timerPerEnhet, materialPerEnhet })
+      const fastprisPerEnhet = rå?.fastprisPerEnhet === undefined ? undefined : Number(rå.fastprisPerEnhet)
+      if (fastprisPerEnhet !== undefined && !(fastprisPerEnhet > 0 && fastprisPerEnhet <= 100000)) {
+        return NextResponse.json({ error: 'Ugyldig fast pris per m² på en av linjene.' }, { status: 400 })
+      }
+
+      linjer.push({ operasjonId, antall, timerPerEnhet, materialPerEnhet, fastprisPerEnhet })
     }
 
     const marginProsent = body.marginProsent === undefined ? undefined : Number(body.marginProsent)
@@ -128,6 +133,7 @@ export async function POST(req: NextRequest) {
       linjer,
       marginProsent,
       beskrivelse: body.beskrivelse ? String(body.beskrivelse) : '',
+      varighet: body.varighet ? String(body.varighet).trim().slice(0, 60) : undefined,
       kundenavn: body.kundenavn ? String(body.kundenavn) : '',
       rom: lesRom(body.rom),
     }

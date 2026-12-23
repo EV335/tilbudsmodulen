@@ -15,6 +15,8 @@ export interface TilbudInput {
   linjer: TilbudLinjeInput[]
   marginProsent?: number
   beskrivelse?: string
+  /** Fritekst til kunden, f.eks. «2 uker». Timene vises aldri til kunden. */
+  varighet?: string
   kundenavn?: string
   /**
    * Rommene jobben gjelder, slik de ble maalt.
@@ -80,9 +82,14 @@ Regler:
 - Oppgi alltid om linjeprisene er inkl. eller eks. mva, slik linjepriser sier.
 - Gjenta prisen nøyaktig slik den er oppgitt. Ikke rund av, ikke juster, ikke foreslå noe annet tall.
 - Ikke finn på tillegg, rabatter eller forbehold som ikke følger av det du har fått.
+- Oppgi aldri antall timer eller timepris. Er varighet oppgitt, gjengi den ordrett. Ellers skriver du ingenting om tid.
 - Skriv kort og profesjonelt. Ingen fyllord, ingen overtalelse.`
 
+// Kunden skal aldri se timer: da regner de ut timeprisen, og pruter paa den i
+// stedet for paa jobben. Tilbakemelding fra maleren 2026-12-23. Timearbeid har
+// timer som enhet, saa der utelates mengden.
 function linjeTekst(l: BeregnetLinje): string {
+  if (l.enhet === 'time') return `- ${l.navn}: kr ${formatTall(l.prisKr)},-`
   return `- ${l.navn}: ${formatTall(l.antall)} ${l.enhetstekst} — kr ${formatTall(l.prisKr)},-`
 }
 
@@ -136,6 +143,7 @@ function malbasertTekst(
   const risikoanalyse = `Prisen bygger på oppgitt omfang og normal tidsbruk for ${input.jobbType.toLowerCase()}-arbeid. Skjulte forhold, dårlig tilgjengelighet eller avvik i underlaget kan øke tidsbruk og materialkostnad. Ved usikkerhet anbefales befaring før prisen bekreftes.`
 
   const rom = input.rom ? romTekst(input.rom) : null
+  const varighet = input.varighet?.trim()
 
   const tilbudstekst = `TILBUD${input.kundenavn ? ` – ${input.kundenavn}` : ''}
 
@@ -144,8 +152,7 @@ Jobbtype: ${input.jobbType}${input.beskrivelse ? `\nBeskrivelse: ${input.beskriv
 Omfang${merking ? ` (${merking})` : ''}:${rom ? `\nRom: ${rom}` : ''}
 ${sum.linjer.map(linjeTekst).join('\n')}
 
-${prisTekst(mva)}
-Estimert tidsbruk: ${formatTall(sum.timer)} timer.
+${prisTekst(mva)}${varighet ? `\nEstimert varighet: ${varighet}` : ''}
 
 Prisen inkluderer arbeid og materialer som beskrevet over. Tillegg utover avtalt
 omfang avtales særskilt før arbeidet igangsettes.
@@ -260,8 +267,7 @@ export async function genererTilbud(
               rom: (input.rom ? romTekst(input.rom) : null) || undefined,
               omfang: sum.linjer.map((l) => ({
                 arbeid: l.navn,
-                antall: l.antall,
-                enhet: l.enhetstekst,
+                ...(l.enhet === 'time' ? {} : { antall: l.antall, enhet: l.enhetstekst }),
                 pris: l.prisKr,
               })),
               linjepriser: merking || undefined,
@@ -269,7 +275,7 @@ export async function genererTilbud(
               mvaSatsProsent: mva.sats || undefined,
               mvaBelop: mva.sats ? mva.mva : undefined,
               totalprisInklMva: mva.sats ? mva.total : undefined,
-              tidsbrukTimer: sum.timer,
+              varighet: input.varighet?.trim() || undefined,
               materialkostnad: sum.materialKr,
             }),
           },

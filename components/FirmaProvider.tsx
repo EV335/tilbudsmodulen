@@ -12,6 +12,8 @@ export interface Firma {
   standard_timepris?: number | null
   standard_margin_prosent?: number | null
   standard_fag?: string | null
+  mva_sats?: number | null
+  mva_inkludert_standard?: boolean | null
 }
 
 interface FirmaTilstand {

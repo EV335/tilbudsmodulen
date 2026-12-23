@@ -15,6 +15,7 @@ import {
   finnJobbmal,
   enhetEntallFor,
   enhetFlertallFor,
+  type Operasjon,
   type Prissatser,
 } from '@/lib/priser'
 import {
@@ -61,6 +62,8 @@ interface LinjeSkjema {
   /** Kun i bruk når linja er manuell. Kommer tallet fra rommet, står det her tomt. */
   antall: string
   materialPerEnhet: string
+  /** Eks. mva. Kun for operasjoner med fast pris, ellers tom. */
+  fastpris: string
   /** Hentes mengden fra rommålene, eller skriver håndverkeren den selv? */
   fraRom: boolean
   /** Kun for `m2_flate`, som er tvetydig: flis kan ligge på både gulv og vegg. */
@@ -74,6 +77,8 @@ export interface Standardverdier {
   timepris?: number | null
   marginProsent?: number | null
   fag?: string | null
+  /** Firmaet har valgt at prisene alt inneholder mva. Da gjelder det ogsaa fast pris. */
+  prisInklMva?: boolean
 }
 
 interface InputFormProps {
@@ -88,6 +93,10 @@ interface InputFormProps {
 
 function nyttRom(navn = ''): RomSkjema {
   return { id: ++teller, navn, lengde: '', bredde: '', hoyde: '', dorer: '', vinduer: '' }
+}
+
+function fastprisTekst(op?: Operasjon): string {
+  return op?.fastprisPerEnhet !== undefined ? tilFeltTekst(op.fastprisPerEnhet) : ''
 }
 
 function nyLinje(
@@ -105,6 +114,7 @@ function nyLinje(
     operasjonId: valgt.id,
     antall: antall !== undefined ? tilFeltTekst(antall) : '',
     materialPerEnhet: tilFeltTekst(sats.materialPerEnhet),
+    fastpris: fastprisTekst(valgt),
     // En jobbmal med fast antall (ett bad, ett sikringsskap) skal ikke få
     // mengden sin overstyrt av et rom.
     fraRom: antall === undefined && kommerFraRom(valgt.enhet),
@@ -119,6 +129,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
   const [rom, setRom] = useState<RomSkjema[]>([nyttRom()])
   const [linjer, setLinjer] = useState<LinjeSkjema[]>([nyLinje('Maler', satser)])
   const [beskrivelse, setBeskrivelse] = useState('')
+  const [varighet, setVarighet] = useState('')
   const [kundenavn, setKundenavn] = useState('')
 
   // Standardverdiene kommer fra et nettverkskall og lander etter første render.
@@ -211,9 +222,18 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
         antall: mengden(l),
         timerPerEnhet: satsFor(l.operasjonId),
         materialPerEnhet: tilTall(l.materialPerEnhet) ?? undefined,
+        // Tomt felt blir 0, som avvises. Ellers ville utgangsprisen stille tatt over.
+        fastprisPerEnhet:
+          hentOperasjon(jobbType, l.operasjonId)?.fastprisPerEnhet !== undefined ? tilTall(l.fastpris) ?? 0 : undefined,
       }))
       .filter((l) => l.antall > 0)
   }
+
+  // Linjer uten mengde faller ut av tilbudet. Det skal ikke skje i stillhet:
+  // arbeid som mangler i prisen, er arbeid han gjoer gratis.
+  const utenMengde = linjer
+    .filter((l) => mengden(l) <= 0)
+    .map((l) => hentOperasjon(jobbType, l.operasjonId)?.navn ?? l.operasjonId)
 
   function harArbeid(): boolean {
     return linjer.some((l) => mengden(l) > 0)
@@ -272,6 +292,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
           // Bytter du operasjon, skal materialsatsen følge den nye — ellers står
           // 450 kr/m² flis igjen på en malerlinje.
           oppdatert.materialPerEnhet = nyOp ? tilFeltTekst(gjeldendeSats(nyOp, satser).materialPerEnhet) : '0'
+          oppdatert.fastpris = fastprisTekst(nyOp)
           // Den nye enheten avgjør om rommet i det hele tatt kan fylle linja. Et
           // sikringsskap telles; det finnes ikke i kvadratmeter.
           oppdatert.fraRom = nyOp ? kommerFraRom(nyOp.enhet) && l.fraRom : false
@@ -363,6 +384,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
       // uenigheten man kan ha med en kunde.
       rom: visRom ? komplette(romVerdier) : undefined,
       beskrivelse,
+      varighet: varighet.trim() || undefined,
       kundenavn,
     })
   }
@@ -415,6 +437,12 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
           )}
         </div>
       </div>
+
+      {linjer.every((l) => hentOperasjon(jobbType, l.operasjonId)?.fastprisPerEnhet !== undefined) && (
+        <p className="text-sm text-slate-600">
+          Prisen er fast per m². Timepris og margin endrer den ikke, de brukes bare til å vise hva du sitter igjen med.
+        </p>
+      )}
 
       {visRom && (
         <div className="space-y-4">
@@ -576,6 +604,23 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
                     </div>
                   )}
                 </div>
+                {op?.fastprisPerEnhet !== undefined && (
+                  <div>
+                    <TallInput
+                      id={`fastpris-${i}`}
+                      label={`Din pris (kr per m², ${standard?.prisInklMva ? 'inkl.' : 'eks.'} mva)`}
+                      required
+                      value={linje.fastpris}
+                      onChange={(e) => endreLinje(i, { fastpris: e.target.value })}
+                    />
+                    {standard?.prisInklMva && (
+                      <p className="mt-2 text-sm text-amber-800 font-medium">
+                        Firmaet ditt er satt opp med priser inkl. mva. Utgangsprisen er eks. mva, så legg til mva her
+                        eller endre valget under Mitt firma.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <TallInput
                   id={`material-${i}`}
                   label="Materialer (kr per enhet)"
@@ -631,6 +676,12 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
         </div>
       )}
 
+      {harArbeid() && utenMengde.length > 0 && (
+        <p className="text-sm text-amber-800 bg-amber-50 border-2 border-amber-300 rounded-md px-4 py-3 font-medium">
+          Ikke med i prisen, fordi antall mangler: {utenMengde.join(', ')}.
+        </p>
+      )}
+
       {samsvarsvarsel && (
         <p className="text-sm text-amber-800 bg-amber-50 border-2 border-amber-300 rounded-md px-4 py-3 font-medium">
           {samsvarsvarsel}
@@ -642,10 +693,19 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
           <h3 className="font-semibold text-slate-900">Regnestykket</h3>
           {forhandsvisning.linjer.map((l, i) => (
             <p key={`${l.operasjonId}-${i}`} className="text-sm text-slate-700">
-              {l.navn}: {formatTall(l.antall)} {l.enhetstekst} × {formatTall(l.timerPerEnhet)} t = {formatTall(l.timer)} t × {formatTall(tilTall(timepris) ?? 0)} kr
-              {' + '}
-              {formatTall(l.materialKr)} kr materialer → <strong>{formatTall(l.prisKr)} kr</strong>
-              {' '}({formatTall(l.prisPerEnhet)} kr per {l.enhetstekstEntall})
+              {l.fastpris ? (
+                <>
+                  {l.navn}: {formatTall(l.antall)} {l.enhetstekst} × {formatTall(l.prisPerEnhet)} kr →{' '}
+                  <strong>{formatTall(l.prisKr)} kr</strong>
+                </>
+              ) : (
+                <>
+                  {l.navn}: {formatTall(l.antall)} {l.enhetstekst} × {formatTall(l.timerPerEnhet)} t = {formatTall(l.timer)} t × {formatTall(tilTall(timepris) ?? 0)} kr
+                  {' + '}
+                  {formatTall(l.materialKr)} kr materialer → <strong>{formatTall(l.prisKr)} kr</strong>
+                  {' '}({formatTall(l.prisPerEnhet)} kr per {l.enhetstekstEntall})
+                </>
+              )}
             </p>
           ))}
           <p className="text-sm text-slate-700 pt-2 border-t border-slate-300">
@@ -654,7 +714,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
             {formatTall(forhandsvisning.marginKr)} kr
           </p>
           <p className="text-lg font-bold text-slate-900">
-            Sum: kr {formatTall(forhandsvisning.prisKr)},- for {formatTall(forhandsvisning.timer)} timer
+            Sum før eventuell mva: kr {formatTall(forhandsvisning.prisKr)},- for {formatTall(forhandsvisning.timer)} timer
           </p>
           {samledeAdvarsler.map((advarsel) => (
             <p
@@ -675,6 +735,19 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
         onChange={(e) => setKundenavn(e.target.value)}
         placeholder="f.eks. Ola Nordmann"
       />
+
+      <div>
+        <Input
+          id="varighet"
+          label="Estimert varighet (valgfritt)"
+          type="text"
+          maxLength={60}
+          value={varighet}
+          onChange={(e) => setVarighet(e.target.value)}
+          placeholder="f.eks. 2 uker"
+        />
+        <p className="mt-2 text-sm text-slate-600">Vises til kunden. Timene vises bare til deg.</p>
+      </div>
 
       <Textarea
         id="beskrivelse"

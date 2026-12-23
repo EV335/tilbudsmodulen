@@ -1,9 +1,9 @@
 import { jsPDF } from 'jspdf'
 import nodemailer from 'nodemailer'
-import { FAKTURA_STATUS_LABEL } from '@/lib/fakturaStatus'
+import { kundeStatusLabel } from '@/lib/fakturaStatus'
 import { supabase } from '@/lib/supabase'
 import { Faktura, settFakturaPdfUrl, fakturaBelop } from '@/lib/payments'
-import { formatKr } from '@/lib/format'
+import { formatDato, formatKr } from '@/lib/format'
 import { appUrl } from '@/lib/env'
 import { tilPdfTekst } from '@/lib/pdftekst'
 
@@ -208,19 +208,19 @@ export async function genererFakturaPdf(faktura: Faktura, firma: FirmaInfo | nul
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
-  skriv(`Opprettet: ${new Date(faktura.created_at).toLocaleDateString('nb-NO')}`, margLeft, y)
+  skriv(`Opprettet: ${formatDato(faktura.created_at)}`, margLeft, y)
   y += 14
   if (faktura.due_date) {
-    skriv(`Forfallsdato: ${new Date(faktura.due_date).toLocaleDateString('nb-NO')}`, margLeft, y)
+    skriv(`Forfallsdato: ${formatDato(faktura.due_date)}`, margLeft, y)
     y += 14
   }
   // Samme ordliste som skjermen bruker. Sto her som en egen kopi, og et
   // navnebytte i lib/fakturaStatus.ts ville gitt en PDF og et grensesnitt som
   // sa ulike ting om samme faktura — kundens papir mot handverkerens skjerm.
-  skriv(`Status: ${FAKTURA_STATUS_LABEL[faktura.status]}`, margLeft, y)
+  skriv(`Status: ${kundeStatusLabel(faktura.status)}`, margLeft, y)
   y += 14
   if (faktura.paid_at) {
-    skriv(`Betalt: ${new Date(faktura.paid_at).toLocaleDateString('nb-NO')}`, margLeft, y)
+    skriv(`Betalt: ${formatDato(faktura.paid_at)}`, margLeft, y)
     y += 14
   }
 

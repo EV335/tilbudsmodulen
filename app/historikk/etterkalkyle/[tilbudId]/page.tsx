@@ -171,8 +171,8 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
             <div className="text-2xl font-black">{estimerteTimer.toLocaleString('nb-NO')} timer</div>
           </div>
           <div className="text-right">
-            <div className="text-sm text-black/50">Tilbudt pris</div>
-            <div className="text-2xl font-black">{formatKr(tilbud.resultat.pris)}</div>
+            <div className="text-sm text-black/50">Tilbudt pris{tilbud.resultat.mva?.sats ? ' inkl. mva' : ''}</div>
+            <div className="text-2xl font-black">{formatKr(tilbud.resultat.mva?.total ?? tilbud.resultat.pris)}</div>
           </div>
         </div>
 
