@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { cronGodkjent, sendNedevarsel } from '@/lib/holdliv'
+import { cronGodkjent, proveGodkjent, sendNedevarsel } from '@/lib/holdliv'
 import { sjekkDatabasen } from '@/lib/holdlivBase'
 
 // MÅ være dynamisk. Cachet den, ville Vercel servert gårsdagens svar uten å
@@ -35,10 +35,12 @@ export async function GET(req: NextRequest) {
   // å vente på at det skjer — da er det for sent, og det er nettopp da vi
   // trenger å vite det. Så den kan utløses med vilje.
   //
-  // Ligger bak samme `CRON_SECRET` som resten av ruten. Er hemmeligheten ikke
-  // satt, slipper også dette kallet gjennom — men det eneste en fremmed da
-  // kan få til er å sende én e-post til eieren, tydelig merket som test.
+  // Krever at `CRON_SECRET` er satt og stemmer. Den daglige sjekken slipper
+  // gjennom uten, men denne sender e-post for hvert eneste kall.
   if (req.nextUrl.searchParams.get('prove') === '1') {
+    if (!proveGodkjent(req.headers.get('authorization'))) {
+      return NextResponse.json({ error: 'Ikke autorisert.' }, { status: 401 })
+    }
     const falsk = {
       oppe: false as const,
       feil: 'PRØVE — databasen ble aldri spurt. Dette er en test av varslingen.',

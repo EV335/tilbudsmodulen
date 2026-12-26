@@ -151,3 +151,15 @@ export function cronGodkjent(
   if (!forventet) return true
   return (authHeader ?? '').trim() === `Bearer ${forventet}`
 }
+
+/**
+ * Strengere enn `cronGodkjent`: prøvevarselet sender en e-post for hvert kall,
+ * så uten hemmelighet er det stengt. Ellers kunne hvem som helst fylt innboksen
+ * til mottakeren. Den daglige sjekken påvirkes ikke.
+ */
+export function proveGodkjent(
+  authHeader: string | null,
+  hemmelighet = process.env.CRON_SECRET
+): boolean {
+  return (hemmelighet ?? '').trim() !== '' && cronGodkjent(authHeader, hemmelighet)
+}

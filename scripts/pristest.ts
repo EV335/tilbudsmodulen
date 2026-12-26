@@ -56,7 +56,7 @@ import {
   type TreffPunkt,
 } from '@/lib/etterkalkyle'
 import { erForfalt } from '@/lib/fakturaStatus'
-import { cronGodkjent, varselMottaker, nedeMelding } from '@/lib/holdliv'
+import { cronGodkjent, proveGodkjent, varselMottaker, nedeMelding } from '@/lib/holdliv'
 
 let feil = 0
 function sjekk(navn: string, bestatt: boolean, detalj = '') {
@@ -833,6 +833,13 @@ sjekk('naken hemmelighet uten "Bearer " avvises', !cronGodkjent('hemmelig', 'hem
 sjekk('hemmeligheten sammenlignes trimmet paa begge sider',
   cronGodkjent('  Bearer hemmelig  ', ' hemmelig '))
 
+// Proevevarselet sender e-post hver gang. Uten hemmelighet skal det vaere
+// stengt, selv om den daglige sjekken fortsatt slipper gjennom.
+sjekk('proevevarselet er stengt uten hemmelighet', !proveGodkjent(null, ''))
+sjekk('proevevarselet er stengt med tom bearer og tom hemmelighet', !proveGodkjent('Bearer ', '   '))
+sjekk('proevevarselet krever riktig bearer', !proveGodkjent('Bearer noe-annet', 'hemmelig'))
+sjekk('proevevarselet aapnes med riktig bearer', proveGodkjent('Bearer hemmelig', 'hemmelig'))
+
 // Mottakeren av nedevarselet. VARSEL_EPOST foerst, ellers foerste konkrete
 // adresse i ALLOWED_EMAILS -- fallbacken finnes for at varslingen ikke skal
 // kreve at man husker én variabel mer.
@@ -1051,7 +1058,7 @@ for (const [tekst, fasit] of [
 }
 
 mvaTester().then(fakturaTester).then(() => {
-  const ANTALL = 248
+  const ANTALL = 252
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })
