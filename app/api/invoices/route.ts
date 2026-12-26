@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
-import { hentFakturaer, hentKunde, opprettFaktura, FakturaStatus } from '@/lib/payments'
+import { hentFakturaer, hentKunde, opprettFaktura, fakturertPaaTilbud, FakturaStatus } from '@/lib/payments'
+import { beskrivelseFraTilbud, fakturaAndel, manglerForFaktura } from '@/lib/fakturagrunnlag'
+import { kortbetalingAktiv } from '@/lib/kortbetaling'
 import { hentTilbud } from '@/lib/historikk'
 import { supabase } from '@/lib/supabase'
+import { formatTall } from '@/lib/format'
 
 const GYLDIGE_STATUSER: FakturaStatus[] = ['draft', 'pending', 'paid', 'failed', 'cancelled']
 
@@ -38,6 +41,9 @@ export async function POST(req: NextRequest) {
       amount?: number
       dueDate?: string
       mvaInkludert?: boolean
+      beskrivelse?: string
+      utfort?: string
+      andelProsent?: number
     }
 
     if (!body.customerId) {
@@ -52,6 +58,7 @@ export async function POST(req: NextRequest) {
 
     let amount = body.amount
     let tilbudId: string | null = null
+    let beskrivelse = String(body.beskrivelse ?? '').trim().slice(0, 2000)
 
     if (body.tilbudId) {
       // Autorisasjon: tilbudet må eies av innlogget bruker.
@@ -60,7 +67,20 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Fant ikke tilbud.' }, { status: 404 })
       }
       tilbudId = tilbud.id
-      amount = tilbud.resultat.pris
+      const prosent = body.andelProsent ?? 100
+      const andel = fakturaAndel(tilbud.resultat.pris, prosent, await fakturertPaaTilbud(session.user.id, tilbud.id))
+      if ('feil' in andel) return NextResponse.json({ error: andel.feil }, { status: 400 })
+      amount = andel.belop
+      beskrivelse ||= beskrivelseFraTilbud(tilbud)
+      if (prosent < 100) beskrivelse = `Delbetaling, ${formatTall(prosent)} % av avtalt pris\n${beskrivelse}`
+    }
+
+    if (!beskrivelse) {
+      return NextResponse.json({ error: 'Skriv hva fakturaen gjelder.' }, { status: 400 })
+    }
+    const utfort = String(body.utfort ?? '').trim().slice(0, 100)
+    if (!utfort) {
+      return NextResponse.json({ error: 'Skriv når arbeidet ble eller blir utført.' }, { status: 400 })
     }
 
     // Number.isFinite stopper NaN og Infinity — sistnevnte slapp gjennom
@@ -75,12 +95,14 @@ export async function POST(req: NextRequest) {
     // Ett oppslag — firmaet styrer både forfallsfrist og mva-sats.
     const { data: firma, error: firmafeil } = await supabase
       .from('firma')
-      .select('betalingsbetingelser_dager, mva_sats, mva_inkludert_standard')
+      .select('firmanavn, orgnr, adresse, bankkonto, betalingsbetingelser_dager, mva_sats, mva_inkludert_standard')
       .eq('user_id', session.user.id)
       .maybeSingle()
     // Stopp heller enn aa lage en faktura som stille mangler mva. Samme valg som
     // i /api/calc.
     if (firmafeil) throw firmafeil
+    const mangler = manglerForFaktura(firma, kortbetalingAktiv())
+    if (mangler) return NextResponse.json({ error: mangler }, { status: 400 })
 
     let dueDate = body.dueDate || null
     if (!dueDate) {
@@ -102,6 +124,7 @@ export async function POST(req: NextRequest) {
       dueDate,
       mvaSats,
       mvaInkludert,
+      beskrivelse: `${beskrivelse}\nUtført: ${utfort}`,
     })
 
     return NextResponse.json(faktura)

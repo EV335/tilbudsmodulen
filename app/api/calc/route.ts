@@ -135,6 +135,7 @@ export async function POST(req: NextRequest) {
       beskrivelse: body.beskrivelse ? String(body.beskrivelse) : '',
       varighet: body.varighet ? String(body.varighet).trim().slice(0, 60) : undefined,
       kundenavn: body.kundenavn ? String(body.kundenavn) : '',
+      kundeadresse: body.kundeadresse ? String(body.kundeadresse).trim().slice(0, 120) : undefined,
       rom: lesRom(body.rom),
     }
 
@@ -143,13 +144,14 @@ export async function POST(req: NextRequest) {
     // denne koden finnes for aa hindre.
     const { data: firma, error: firmafeil } = await supabase
       .from('firma')
-      .select('mva_sats, mva_inkludert_standard')
+      .select('mva_sats, mva_inkludert_standard, betalingsbetingelser_dager')
       .eq('user_id', session.user.id)
       .maybeSingle()
     if (firmafeil) throw firmafeil
 
     const result = await genererTilbud(input, {
       sats: Number(firma?.mva_sats ?? 0),
+      fristDager: firma?.betalingsbetingelser_dager ?? 14,
       inkludert: Boolean(firma?.mva_inkludert_standard),
     })
     return NextResponse.json(result)

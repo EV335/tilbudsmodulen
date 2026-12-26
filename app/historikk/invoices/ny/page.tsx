@@ -8,6 +8,8 @@ import type { LagretTilbud } from '@/lib/historikk'
 import { formatKr } from '@/lib/format'
 import { beregnMva } from '@/lib/mva'
 import { tilTall } from '@/lib/tall'
+import { beskrivelseFraTilbud } from '@/lib/fakturagrunnlag'
+import Textarea from '@/components/ui/Textarea'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
 import Select from '@/components/ui/Select'
@@ -44,6 +46,9 @@ function NyFakturaInnhold() {
   const [customerId, setCustomerId] = useState('')
   const [manueltBelop, setManueltBelop] = useState('')
   const [dueDate, setDueDate] = useState('')
+  const [beskrivelse, setBeskrivelse] = useState('')
+  const [utfort, setUtfort] = useState('')
+  const [andel, setAndel] = useState('100')
   const [mvaSats, setMvaSats] = useState(0)
   // null = ikke valgt. Da foelger fakturaen tilbudet, eller firmaets standard.
   const [mvaValg, setMvaValg] = useState<boolean | null>(null)
@@ -81,7 +86,10 @@ function NyFakturaInnhold() {
       // .find() på klienten — all annen data ble lastet ned til ingen nytte.
       fetch(`/api/tilbud/${tilbudId}`)
         .then((res) => (res.ok ? res.json() : null))
-        .then((data: LagretTilbud | null) => setTilbud(data))
+        .then((data: LagretTilbud | null) => {
+          setTilbud(data)
+          if (data) setBeskrivelse(beskrivelseFraTilbud(data))
+        })
         .catch(() => setTilbud(null))
     }
   }, [status, tilbudId])
@@ -90,9 +98,15 @@ function NyFakturaInnhold() {
   const tilbudMva = tilbud?.resultat.mva
   const tilbudInkludert = tilbudMva && tilbudMva.sats > 0 ? tilbudMva.total === tilbud?.resultat.pris : null
   const mvaInkludert = mvaValg ?? tilbudInkludert ?? mvaStandard ?? false
-  const grunnbelop = tilbudId ? tilbud?.resultat.pris : tilTall(manueltBelop)
+  const andelProsent = tilTall(andel)
+  const delbetaling = Boolean(tilbudId) && andelProsent !== 100
+  const grunnbelop = tilbudId
+    ? tilbud && andelProsent
+      ? Math.round(tilbud.resultat.pris * andelProsent) / 100
+      : undefined
+    : tilTall(manueltBelop)
   const kundenBetaler = grunnbelop && grunnbelop > 0 ? beregnMva(grunnbelop, mvaSats, mvaInkludert).total : null
-  const avvikerFraTilbud = Boolean(tilbudMva && kundenBetaler !== null && kundenBetaler !== tilbudMva.total)
+  const avvikerFraTilbud = Boolean(!delbetaling && tilbudMva && kundenBetaler !== null && kundenBetaler !== tilbudMva.total)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -111,6 +125,11 @@ function NyFakturaInnhold() {
       return
     }
 
+    if (tilbudId && (andelProsent === null || andelProsent <= 0 || andelProsent > 100)) {
+      setFeilmelding('Andelen må være mellom 0 og 100 prosent.')
+      return
+    }
+
     setStatus2('oppretter')
     setFeilmelding(null)
     try {
@@ -122,6 +141,9 @@ function NyFakturaInnhold() {
           tilbudId: tilbudId || undefined,
           amount: belop ?? undefined,
           dueDate: dueDate || undefined,
+          beskrivelse,
+          utfort,
+          andelProsent: tilbudId ? andelProsent : undefined,
           // Utelatt naar oppsettet ikke er hentet: da bruker serveren firmaets eget.
           mvaInkludert: mvaValg ?? tilbudInkludert ?? mvaStandard ?? undefined,
         }),
@@ -200,6 +222,39 @@ function NyFakturaInnhold() {
             placeholder="f.eks. 5000"
           />
         )}
+
+        {tilbudId && (
+          <TallInput
+            id="andel"
+            label="Hvor mye av tilbudet faktureres nå? (%)"
+            required
+            value={andel}
+            onChange={(e) => setAndel(e.target.value)}
+            hint="100 for hele jobben. Følger du betalingsplanen: 30 ved oppstart, 40 etter sparkling, 30 til slutt."
+          />
+        )}
+
+        <Textarea
+          id="beskrivelse"
+          label="Hva gjelder fakturaen?"
+          required
+          maxLength={2000}
+          rows={6}
+          value={beskrivelse}
+          onChange={(e) => setBeskrivelse(e.target.value)}
+          placeholder={'F.eks. Maling av stue, to strøk\nSted: Storgata 1, 0155 Oslo'}
+        />
+
+        <Input
+          id="utfort"
+          label="Når utføres eller ble arbeidet utført?"
+          type="text"
+          required
+          maxLength={100}
+          value={utfort}
+          onChange={(e) => setUtfort(e.target.value)}
+          placeholder="f.eks. 5.-9. januar 2027"
+        />
 
         <Input
           id="forfallsdato"

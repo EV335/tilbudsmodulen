@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
-import { hentFaktura, kansellerFaktura } from '@/lib/payments'
+import { hentFaktura, kansellerFaktura, markerFakturaBetaltMedBank } from '@/lib/payments'
+import { betaltTidspunkt } from '@/lib/fakturagrunnlag'
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
   const session = await getServerSession(authOptions)
@@ -21,7 +22,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   }
 }
 
-// Eneste tillatte endring foreløpig er å kansellere. Beløp og kunde skal ikke
+// To endringer er tillatt: kansellere, og registrere at kunden betalte til kontoen. Beløp og kunde skal ikke
 // kunne endres etter at fakturaen er opprettet — da er den allerede sendt eller
 // har et betalingsforsøk knyttet til seg.
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
@@ -31,9 +32,25 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   }
 
   try {
-    const body = (await req.json()) as { status?: string }
+    const body = (await req.json()) as { status?: string; betaltDato?: string }
+
+    if (body.status === 'paid') {
+      const tid = betaltTidspunkt(body.betaltDato)
+      if (!tid) {
+        return NextResponse.json({ error: 'Velg datoen pengene kom inn. Den kan ikke være i fremtiden.' }, { status: 400 })
+      }
+      const betalt = await markerFakturaBetaltMedBank(session.user.id, params.id, tid)
+      if (!betalt) {
+        return NextResponse.json(
+          { error: 'Fakturaen er allerede betalt eller kansellert. Last siden på nytt.' },
+          { status: 409 }
+        )
+      }
+      return NextResponse.json(betalt)
+    }
+
     if (body.status !== 'cancelled') {
-      return NextResponse.json({ error: 'Kun { "status": "cancelled" } støttes.' }, { status: 400 })
+      return NextResponse.json({ error: 'Ugyldig status.' }, { status: 400 })
     }
 
     const faktura = await hentFaktura(session.user.id, params.id)
@@ -42,7 +59,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     }
     if (faktura.status === 'paid') {
       return NextResponse.json(
-        { error: 'En betalt faktura kan ikke kanselleres. Refunder i Stripe og krediter i stedet.' },
+        { error: 'En betalt faktura kan ikke kanselleres. Lag en kreditnota i stedet.' },
         { status: 400 }
       )
     }

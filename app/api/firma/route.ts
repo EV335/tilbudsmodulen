@@ -48,6 +48,8 @@ export async function POST(req: NextRequest) {
       firmanavn: string
       orgnr?: string
       adresse?: string
+      telefon?: string
+      epost?: string
       logoDataUrl?: string
       bankkonto?: string
       betalingsbetingelserDager?: number
@@ -125,6 +127,8 @@ export async function POST(req: NextRequest) {
           firmanavn: body.firmanavn,
           orgnr: body.orgnr || null,
           adresse: body.adresse || null,
+          telefon: body.telefon?.trim() || null,
+          epost: body.epost?.trim() || null,
           bankkonto: body.bankkonto || null,
           // Klampes ogsa her. Klienten vokter 1-365, men den vakten er borte i
           // det noen kaller API-et direkte — og 0 dagers frist er ingen frist.

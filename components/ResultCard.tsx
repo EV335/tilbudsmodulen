@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { TilbudInput, TilbudResult } from '@/lib/ai'
 import { formatKr, formatTall } from '@/lib/format'
 import { omfangTekst } from '@/lib/priser'
-import { tilPdfTekst } from '@/lib/pdftekst'
 import { useFirma, type Firma } from '@/components/FirmaProvider'
 import Card from '@/components/ui/Card'
 import Textarea from '@/components/ui/Textarea'
@@ -41,71 +40,33 @@ function hentBildeStorrelse(dataUrl: string): Promise<{ w: number; h: number } |
   })
 }
 
-async function lastNedPdf(tilbudstekst: string, input: TilbudInput, firma: Firma | null) {
-  // jsPDF lastes først når brukeren faktisk trykker "Last ned PDF". Som statisk
-  // import lå hele biblioteket i startbunten til /result — den var 238 kB First
-  // Load JS, klart tyngst i appen, for en knapp de fleste ikke trykker.
-  const { jsPDF } = await import('jspdf')
+async function lastNedPdf(tilbudstekst: string, input: TilbudInput, resultat: TilbudResult, firma: Firma | null) {
+  // Lastes først når brukeren trykker på knappen: jsPDF var klart tyngst i
+  // startbunten til /result.
+  const [{ jsPDF }, { tegnTilbud }] = await Promise.all([import('jspdf'), import('@/lib/tilbudPdf')])
+
+  let logo = null
+  if (firma?.logo_url) {
+    const dataUrl = await hentLogoSomDataUrl(firma.logo_url)
+    const dim = dataUrl ? await hentBildeStorrelse(dataUrl) : null
+    if (dataUrl && dim) logo = { dataUrl, ...dim }
+  }
 
   const doc = new jsPDF({ unit: 'pt', format: 'a4' })
-  const margLeft = 56
-  const margRight = 56
-  const sideBredde = doc.internal.pageSize.getWidth()
-  const sideHoyde = doc.internal.pageSize.getHeight()
-  const bunnMarg = 56
-  const tekstBredde = sideBredde - margLeft - margRight
-  let y = 64
+  tegnTilbud(doc, {
+    tekst: tilbudstekst,
+    pris: resultat.pris,
+    mva: resultat.mva,
+    jobbType: input.jobbType,
+    kundenavn: input.kundenavn,
+    kundeadresse: input.kundeadresse,
+    dato: new Date(),
+    firma,
+    logo,
+  })
 
-  if (firma?.logo_url) {
-    const logoDataUrl = await hentLogoSomDataUrl(firma.logo_url)
-    if (logoDataUrl) {
-      try {
-        const maksBredde = 100
-        const maksHoyde = 44
-        const dim = await hentBildeStorrelse(logoDataUrl)
-        let bredde = maksBredde
-        let hoyde = maksHoyde
-        if (dim && dim.w > 0 && dim.h > 0) {
-          const skala = Math.min(maksBredde / dim.w, maksHoyde / dim.h)
-          bredde = dim.w * skala
-          hoyde = dim.h * skala
-        }
-        doc.addImage(logoDataUrl, margLeft, y, bredde, hoyde, undefined, 'FAST')
-        y += hoyde + 16
-      } catch {
-        // ugyldig bildeformat for PDF – hopp over logo
-      }
-    }
-  }
-
-  doc.setFontSize(16)
-  doc.setFont('helvetica', 'bold')
-  doc.text(tilPdfTekst(firma?.firmanavn || 'TilbudsMaskinen'), margLeft, y)
-
-  doc.setFontSize(9)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(120)
-  doc.text(new Date().toLocaleDateString('nb-NO'), sideBredde - margRight, y, { align: 'right' })
-  doc.setTextColor(0)
-  y += 28
-
-  doc.setFontSize(11)
-  doc.setFont('helvetica', 'normal')
-
-  const linjeHoyde = 15
-  const linjer = doc.splitTextToSize(tilPdfTekst(tilbudstekst), tekstBredde)
-  for (const linje of linjer) {
-    if (y > sideHoyde - bunnMarg) {
-      doc.addPage()
-      y = 64
-    }
-    doc.text(linje, margLeft, y)
-    y += linjeHoyde
-  }
-
-  const trygtFagnavn = input.jobbType.toLowerCase().replace(/[^a-z0-9æøå]+/gi, '-')
-  const filnavn = `tilbud-${trygtFagnavn}-${Date.now()}.pdf`
-  doc.save(filnavn)
+  const navn = (input.kundenavn || input.jobbType).toLowerCase().replace(/[^a-z0-9æøå]+/gi, '-')
+  doc.save(`tilbud-${navn}.pdf`)
 }
 
 export default function ResultCard({ resultat, input, tilbudId }: ResultCardProps) {
@@ -114,7 +75,6 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
   const [tilbudstekst, setTilbudstekst] = useState(resultat.tilbudstekst)
   const [lagretStatus, setLagretStatus] = useState<'idle' | 'lagrer' | 'lagret' | 'feil'>('idle')
   const [aktivId, setAktivId] = useState<string | undefined>(tilbudId)
-  const [sendtStatus, setSendtStatus] = useState<'idle' | 'sendt'>('idle')
   const [pdfStatus, setPdfStatus] = useState<'idle' | 'lager' | 'feil'>('idle')
 
   async function lagreIHistorikk() {
@@ -139,7 +99,7 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
   async function handleLastNedPdf() {
     setPdfStatus('lager')
     try {
-      await lastNedPdf(tilbudstekst, input, firma)
+      await lastNedPdf(tilbudstekst, input, resultat, firma)
       setPdfStatus('idle')
     } catch {
       setPdfStatus('feil')
@@ -265,21 +225,16 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
               // Ellers sto det «Oppdatert i historikk» om tekst som ikke var lagret.
               setLagretStatus('idle')
             }}
-            rows={14}
+            rows={24}
             className="font-sans leading-relaxed"
           />
           <div className="flex flex-wrap gap-4">
             <Button variant="gold" size="md" onClick={handleLastNedPdf} disabled={pdfStatus === 'lager'}>
               {pdfStatus === 'lager' ? 'Lager PDF...' : 'Last ned PDF'}
             </Button>
-            <Button size="md" onClick={() => setSendtStatus('sendt')}>
-              Send til kunde (demo)
-            </Button>
-            {sendtStatus === 'sendt' && (
-              <span className="self-center text-sm font-medium text-green-700">
-                Demo: dette simulerer utsending — ingen e-post er faktisk sendt.
-              </span>
-            )}
+            <span className="self-center text-sm text-black/60">
+              Les gjennom, last ned og send PDF-en til kunden fra din egen e-post.
+            </span>
             {pdfStatus === 'feil' && (
               <span className="self-center text-sm font-medium text-red-600">
                 Klarte ikke å lage PDF. Prøv igjen.

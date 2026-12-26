@@ -6,6 +6,7 @@ import { Faktura, settFakturaPdfUrl, fakturaBelop } from '@/lib/payments'
 import { formatDato, formatKr } from '@/lib/format'
 import { appUrl } from '@/lib/env'
 import { tilPdfTekst } from '@/lib/pdftekst'
+import { kortbetalingAktiv } from '@/lib/kortbetaling'
 
 export interface FirmaInfo {
   firmanavn: string
@@ -14,6 +15,17 @@ export interface FirmaInfo {
   orgnr?: string | null
   adresse?: string | null
   bankkonto?: string | null
+  telefon?: string | null
+  epost?: string | null
+}
+
+/** Hvordan kunden betaler. Samme tekst i PDF og e-post. */
+export function betalingslinjer(faktura: Faktura, firma: FirmaInfo | null): string[] {
+  const linjer: string[] = []
+  if (firma?.bankkonto) linjer.push(`Betal til kontonummer: ${firma.bankkonto}`)
+  if (kortbetalingAktiv()) linjer.push(`Betal med kort: ${fakturaBetalingslenke(faktura)}`)
+  linjer.push(`Merk betalingen med fakturanummer ${faktura.invoice_number}.`)
+  return linjer
 }
 
 export function fakturaBetalingslenke(faktura: Faktura): string {
@@ -101,6 +113,7 @@ export async function genererFakturaPdf(faktura: Faktura, firma: FirmaInfo | nul
   const margLeft = 56
   const margRight = 56
   const sideBredde = doc.internal.pageSize.getWidth()
+  const sideHoyde = doc.internal.pageSize.getHeight()
   const tekstBredde = sideBredde - margLeft - margRight
   let y = 64
 
@@ -160,6 +173,9 @@ export async function genererFakturaPdf(faktura: Faktura, firma: FirmaInfo | nul
     y += 14
   }
 
+  const kontakt = [firma?.telefon, firma?.epost].filter(Boolean).join('  |  ')
+  if (kontakt) y = skrivBrutt(kontakt, margLeft, y)
+
   y += 20
   doc.setFontSize(11)
   doc.setFont('helvetica', 'bold')
@@ -186,6 +202,31 @@ export async function genererFakturaPdf(faktura: Faktura, firma: FirmaInfo | nul
 
   const belop = fakturaBelop(faktura)
 
+  if (faktura.beskrivelse) {
+    doc.setFontSize(11)
+    doc.setFont('helvetica', 'bold')
+    skriv('Fakturaen gjelder', margLeft, y)
+    y += 16
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(10)
+    // Linje for linje: beløp og betaling under må få plass på neste side når
+    // beskrivelsen er lang.
+    const linjer: string[] = doc.splitTextToSize(tilPdfTekst(faktura.beskrivelse), tekstBredde)
+    for (const linje of linjer) {
+      if (y > sideHoyde - 56) {
+        doc.addPage()
+        y = 64
+      }
+      doc.text(linje, margLeft, y)
+      y += 14
+    }
+    y += 16
+  }
+  if (y > sideHoyde - 260) {
+    doc.addPage()
+    y = 64
+  }
+
   doc.setFontSize(11)
   if (belop.sats > 0) {
     // Uten spesifisert grunnlag og mva-beløp er fakturaen ikke gyldig for en
@@ -196,9 +237,9 @@ export async function genererFakturaPdf(faktura: Faktura, firma: FirmaInfo | nul
     y += 16
     skriv(`Merverdiavgift ${belop.sats} %`, margLeft, y)
     skriv(formatKr(belop.mva), sideBredde - margRight, y, { align: 'right' })
-    y += 16
+    y += 22
     doc.setDrawColor(200)
-    doc.line(sideBredde - margRight - 160, y - 6, sideBredde - margRight, y - 6)
+    doc.line(sideBredde - margRight - 160, y - 14, sideBredde - margRight, y - 14)
   }
 
   doc.setFont('helvetica', 'bold')
@@ -230,12 +271,7 @@ export async function genererFakturaPdf(faktura: Faktura, firma: FirmaInfo | nul
     skriv('Betalingsinformasjon', margLeft, y)
     y += 14
     doc.setFont('helvetica', 'normal')
-    y = skrivBrutt(`Betal enkelt med kort: ${fakturaBetalingslenke(faktura)}`, margLeft, y)
-    if (firma?.bankkonto) {
-      skriv(`Eller via bank, kontonummer: ${firma.bankkonto}`, margLeft, y)
-      y += 14
-    }
-    skriv(`Merk betalingen med fakturanummer ${faktura.invoice_number}.`, margLeft, y)
+    for (const linje of betalingslinjer(faktura, firma)) y = skrivBrutt(linje, margLeft, y)
   }
 
   return Buffer.from(doc.output('arraybuffer'))
@@ -304,11 +340,13 @@ export async function sendFakturaEpost(
     await transporter.sendMail({
       from: process.env.EMAIL_FROM,
       to: faktura.kunde.epost,
+      // Svarer kunden, skal det gå til håndverkeren og ikke til avsenderadressen.
+      ...(firma?.epost ? { replyTo: firma.epost } : {}),
       subject: `Faktura ${faktura.invoice_number} fra ${firma?.firmanavn || 'TilbudsMaskinen'}`,
       text:
         faktura.status === 'paid'
           ? `Hei ${faktura.kunde.navn},\n\nVedlagt finner du faktura ${faktura.invoice_number} på ${formatKr(fakturaBelop(faktura).total)} — betalt, kvittering vedlagt.\n\nMed vennlig hilsen\n${firma?.firmanavn || 'TilbudsMaskinen'}`
-          : `Hei ${faktura.kunde.navn},\n\nVedlagt finner du faktura ${faktura.invoice_number} på ${formatKr(fakturaBelop(faktura).total)}.\n\nBetal enkelt og trygt her: ${fakturaBetalingslenke(faktura)}\n\nMed vennlig hilsen\n${firma?.firmanavn || 'TilbudsMaskinen'}`,
+          : `Hei ${faktura.kunde.navn},\n\nVedlagt finner du faktura ${faktura.invoice_number} på ${formatKr(fakturaBelop(faktura).total)}.${faktura.due_date ? ` Forfall er ${formatDato(faktura.due_date)}.` : ''}\n\n${betalingslinjer(faktura, firma).join('\n')}\n\nMed vennlig hilsen\n${firma?.firmanavn || 'TilbudsMaskinen'}`,
       attachments: [
         {
           filename: `faktura-${faktura.invoice_number}.pdf`,
