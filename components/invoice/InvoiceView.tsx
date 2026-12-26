@@ -5,6 +5,8 @@ import type { Faktura } from '@/lib/payments'
 import { fakturaBelop } from '@/lib/mva'
 import { FAKTURA_STATUS_LABEL, FAKTURA_STATUS_FARGE, kanBetales } from '@/lib/fakturaStatus'
 import { formatKr, formatDato } from '@/lib/format'
+import { kortbetalingAktiv } from '@/lib/kortbetaling'
+import Input from '@/components/ui/Input'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
 import CheckoutButton from '@/components/payments/CheckoutButton'
@@ -32,6 +34,29 @@ export default function InvoiceView({
   const [lenkeKopiert, setLenkeKopiert] = useState(false)
   const [kansellerStatus, setKansellerStatus] = useState<'idle' | 'kansellerer' | 'feil'>('idle')
   const [betalLikevel, setBetalLikevel] = useState(false)
+  const [betaltDato, setBetaltDato] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  const [bankLagrer, setBankLagrer] = useState(false)
+  const [bankFeil, setBankFeil] = useState<string | null>(null)
+
+  async function handleBetaltMedBank() {
+    if (!window.confirm(`Har du sett ${formatKr(belop.total)} på kontoen? Dette kan ikke angres.`)) return
+    setBankLagrer(true)
+    setBankFeil(null)
+    try {
+      const res = await fetch(`/api/invoices/${faktura.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'paid', betaltDato }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Klarte ikke å registrere betalingen.')
+      setFaktura(data)
+    } catch (err) {
+      setBankFeil(err instanceof Error ? err.message : 'Klarte ikke å registrere betalingen.')
+    } finally {
+      setBankLagrer(false)
+    }
+  }
 
   function kopierBetalingslenke() {
     const lenke = `${window.location.origin}/betal/${faktura.public_token}`
@@ -108,6 +133,7 @@ export default function InvoiceView({
         <div className="text-black/70 border-t border-black/10 pt-4">
           <div className="font-medium">{faktura.kunde?.navn ?? 'Ukjent kunde'}</div>
           {faktura.kunde?.epost && <div className="text-sm">{faktura.kunde.epost}</div>}
+          {faktura.beskrivelse && <p className="text-sm whitespace-pre-line mt-3">{faktura.beskrivelse}</p>}
           <div className="text-sm text-black/50 mt-2">Opprettet {formatDato(faktura.created_at)}</div>
           {faktura.due_date && <div className="text-sm text-black/50">Forfall {formatDato(faktura.due_date)}</div>}
           {faktura.paid_at && <div className="text-sm text-green-700 mt-1">Betalt {formatDato(faktura.paid_at)}</div>}
@@ -160,7 +186,27 @@ export default function InvoiceView({
         </Card>
       )}
 
-      {kanBetale && (
+      {kanBetales(faktura.status) && !ventPaBekreftelse && !bekreftelseGaUt && (
+        <Card padding="md" className="space-y-4">
+          <div>
+            <div className="font-medium">Har kunden betalt til kontoen din?</div>
+            <div className="text-sm text-black/50">Sjekk nettbanken først. Kunden får ikke beskjed.</div>
+          </div>
+          <Input
+            id="betalt-dato"
+            label="Datoen pengene kom inn"
+            type="date"
+            value={betaltDato}
+            onChange={(e) => setBetaltDato(e.target.value)}
+          />
+          <Button size="md" onClick={handleBetaltMedBank} disabled={bankLagrer || !betaltDato}>
+            {bankLagrer ? 'Lagrer...' : 'Marker som betalt'}
+          </Button>
+          {bankFeil && <p className="text-sm text-red-700">{bankFeil}</p>}
+        </Card>
+      )}
+
+      {kanBetale && kortbetalingAktiv() && (
         <Card>
           <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
             <div className="text-sm font-bold text-black/50 uppercase tracking-wide">Betaling</div>

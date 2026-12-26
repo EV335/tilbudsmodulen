@@ -131,6 +131,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
   const [beskrivelse, setBeskrivelse] = useState('')
   const [varighet, setVarighet] = useState('')
   const [kundenavn, setKundenavn] = useState('')
+  const [kundeadresse, setKundeadresse] = useState('')
 
   // Standardverdiene kommer fra et nettverkskall og lander etter første render.
   // De skal fylle et tomt skjema, aldri overskrive noe brukeren har begynt på —
@@ -386,6 +387,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
       beskrivelse,
       varighet: varighet.trim() || undefined,
       kundenavn,
+      kundeadresse: kundeadresse.trim() || undefined,
     })
   }
 
@@ -734,6 +736,16 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
         value={kundenavn}
         onChange={(e) => setKundenavn(e.target.value)}
         placeholder="f.eks. Ola Nordmann"
+      />
+
+      <Input
+        id="kundeadresse"
+        label="Adressen der jobben gjøres (valgfritt)"
+        type="text"
+        maxLength={120}
+        value={kundeadresse}
+        onChange={(e) => setKundeadresse(e.target.value)}
+        placeholder="f.eks. Storgata 1, 0155 Oslo"
       />
 
       <div>

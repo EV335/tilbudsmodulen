@@ -23,6 +23,8 @@ interface Firma {
   firmanavn: string
   orgnr?: string | null
   adresse?: string | null
+  telefon?: string | null
+  epost?: string | null
   logo_url?: string | null
   bankkonto?: string | null
   betalingsbetingelser_dager?: number | null
@@ -38,6 +40,8 @@ export default function InnstillingerFirmaPage() {
   const [firmanavn, setFirmanavn] = useState('')
   const [orgnr, setOrgnr] = useState('')
   const [adresse, setAdresse] = useState('')
+  const [telefon, setTelefon] = useState('')
+  const [epost, setEpost] = useState('')
   const [bankkonto, setBankkonto] = useState('')
   const [betalingsbetingelserDager, setBetalingsbetingelserDager] = useState('14')
   const [mvaRegistrert, setMvaRegistrert] = useState(false)
@@ -66,6 +70,8 @@ export default function InnstillingerFirmaPage() {
           setFirmanavn(data.firmanavn ?? '')
           setOrgnr(data.orgnr ?? '')
           setAdresse(data.adresse ?? '')
+          setTelefon(data.telefon ?? '')
+          setEpost(data.epost ?? '')
           setBankkonto(data.bankkonto ?? '')
           setBetalingsbetingelserDager(tilFeltTekst(data.betalingsbetingelser_dager ?? 14))
           const sats = Number(data.mva_sats ?? 0)
@@ -108,6 +114,8 @@ export default function InnstillingerFirmaPage() {
           firmanavn,
           orgnr,
           adresse,
+          telefon,
+          epost,
           logoDataUrl,
           bankkonto,
           betalingsbetingelserDager: tilTallIOmraade(betalingsbetingelserDager, 1, 365) ?? 14,
@@ -170,7 +178,7 @@ export default function InnstillingerFirmaPage() {
 
         <Input
           id="orgnr"
-          label="Org.nr (valgfritt)"
+          label="Org.nr (kreves for faktura)"
           type="text"
           value={orgnr}
           onChange={(e) => setOrgnr(e.target.value)}
@@ -179,12 +187,31 @@ export default function InnstillingerFirmaPage() {
 
         <Input
           id="adresse"
-          label="Adresse (valgfritt)"
+          label="Adresse (kreves for faktura)"
           type="text"
           value={adresse}
           onChange={(e) => setAdresse(e.target.value)}
           placeholder="f.eks. Storgata 1, 0155 Oslo"
         />
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <Input
+            id="telefon"
+            label="Telefon"
+            type="tel"
+            value={telefon}
+            onChange={(e) => setTelefon(e.target.value)}
+            hint="Står på tilbudet, så kunden kan ringe."
+          />
+          <Input
+            id="epost"
+            label="E-post til kunder"
+            type="email"
+            value={epost}
+            onChange={(e) => setEpost(e.target.value)}
+            hint="Står på tilbudet. Svar på faktura-e-post går hit."
+          />
+        </div>
 
         <div>
           <Input id="logo" label="Logo (valgfritt)" type="file" accept="image/*" onChange={handleLogoChange} className="text-base" />
@@ -200,12 +227,12 @@ export default function InnstillingerFirmaPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <Input
               id="bankkonto"
-              label="Kontonummer (valgfritt)"
+              label="Kontonummer (kreves for faktura)"
               type="text"
               value={bankkonto}
               onChange={(e) => setBankkonto(e.target.value)}
               placeholder="f.eks. 1234.56.78901"
-              hint="Vises på fakturaer som ikke er betalt via Stripe."
+              hint="Kunden betaler hit. Vises på alle ubetalte fakturaer."
             />
 
             <TallInput

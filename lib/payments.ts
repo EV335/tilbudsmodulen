@@ -46,6 +46,8 @@ export interface Faktura {
   mva_sats: number
   // Om `amount` allerede inneholder mva.
   mva_inkludert: boolean
+  /** Hva fakturaen gjelder. Mangler på fakturaer fra før 2026-12-26. */
+  beskrivelse?: string | null
   kunde?: Kunde
 }
 
@@ -289,6 +291,7 @@ export interface OpprettFakturaInput {
   dueDate?: string | null
   mvaSats?: number
   mvaInkludert?: boolean
+  beskrivelse: string
 }
 
 // Fakturanummer er en egen, fortløpende serie PER bruker — bokføringsforskriften
@@ -330,6 +333,7 @@ export async function opprettFaktura(userId: string, input: OpprettFakturaInput)
       due_date: input.dueDate || null,
       mva_sats: input.mvaSats ?? 0,
       mva_inkludert: input.mvaInkludert ?? false,
+      beskrivelse: input.beskrivelse,
     })
     .select('*, kunde:customers(*)')
     .single()
@@ -452,6 +456,43 @@ export async function markerFakturaBetalt(invoiceId: string): Promise<Faktura> {
 
   if (error) throw new Error(`Klarte ikke å markere faktura som betalt: ${error.message}`)
   return data as unknown as Faktura
+}
+
+/**
+ * Kunden betalte til kontoen. Betingelsen på status ligger i databasen, så en
+ * kansellert eller alt betalt faktura ikke kan endres. payment_type nulles:
+ * «betalt uten payment_type» er bankbetaling, og payments-tabellen er for Stripe.
+ */
+export async function markerFakturaBetaltMedBank(
+  userId: string,
+  id: string,
+  betaltTid: string
+): Promise<Faktura | null> {
+  if (!erUuid(id)) return null
+  const { data, error } = await supabase
+    .from('invoices')
+    .update({ status: 'paid', payment_type: null, paid_at: betaltTid, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('user_id', userId)
+    .in('status', BETALBARE_STATUSER)
+    .select('*, kunde:customers(*)')
+    .maybeSingle()
+
+  if (error) throw new Error(`Klarte ikke å registrere betalingen: ${error.message}`)
+  return data as unknown as Faktura | null
+}
+
+/** Summen som alt er fakturert på et tilbud, i samme grunnlag som tilbudsprisen. */
+export async function fakturertPaaTilbud(userId: string, tilbudId: string): Promise<number> {
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('amount')
+    .eq('user_id', userId)
+    .eq('tilbud_id', tilbudId)
+    .neq('status', 'cancelled')
+
+  if (error) throw new Error(`Klarte ikke å hente tidligere fakturaer: ${error.message}`)
+  return (data as { amount: number }[]).reduce((sum, f) => sum + Number(f.amount), 0)
 }
 
 // Annullerer en faktura som ikke skulle vært sendt. En BETALT faktura kan ikke

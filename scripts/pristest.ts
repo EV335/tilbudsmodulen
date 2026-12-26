@@ -1057,8 +1057,62 @@ for (const [tekst, fasit] of [
   sjekk(`timer: «${tekst}» leses riktig`, tilTimer(tekst) === fasit, String(tilTimer(tekst)))
 }
 
-mvaTester().then(fakturaTester).then(() => {
-  const ANTALL = 252
+async function oppdragTester() {
+  const { betalingsplan, malerVilkaar } = await import('@/lib/tilbudsvilkaar')
+  const { fakturaAndel, manglerForFaktura, betaltTidspunkt, beskrivelseFraTilbud } = await import('@/lib/fakturagrunnlag')
+  const { beregnMva } = await import('@/lib/mva')
+  const { genererFakturaPdf } = await import('@/lib/invoice')
+
+  const plan = betalingsplan(25593.75)
+  sjekk('betalingsplanen gaar opp paa oeret', Math.round((plan[0] + plan[1] + plan[2]) * 100) === 2559375, plan.join(' '))
+  sjekk('uprisede doerer staar som ikke med', /Maling av [^\n]*dører/.test(malerVilkaar(1000, ['maler_vegg'])))
+  sjekk('prisede doerer staar ikke som ikke med', !/Maling av [^\n]*dører/.test(malerVilkaar(1000, ['maler_dor'])))
+
+  // Tre delfakturaer skal til sammen bli tilbudet, og en fjerde skal stoppes.
+  const pris = 20475.01
+  let fakturert = 0
+  for (const p of [30, 40, 30]) {
+    const a = fakturaAndel(pris, p, fakturert)
+    if ('belop' in a) fakturert = Math.round((fakturert + a.belop) * 100) / 100
+  }
+  sjekk('30/40/30 blir hele tilbudet', fakturert === pris, String(fakturert))
+  sjekk('ferdig fakturert tilbud stoppes', 'feil' in fakturaAndel(pris, 1, fakturert))
+  sjekk('mer enn resten stoppes', 'feil' in fakturaAndel(1000, 80, 300))
+  sjekk('ugyldig andel stoppes', 'feil' in fakturaAndel(1000, 0, 0) && 'feil' in fakturaAndel(1000, 101, 0) && 'feil' in fakturaAndel(1000, NaN, 0))
+
+  const firma = { firmanavn: 'Test Maler', orgnr: '000 000 000', adresse: 'Testveien 1', bankkonto: '0000.00.00000', mva_sats: 25 }
+  sjekk('ferdig firmaprofil slipper gjennom', manglerForFaktura(firma, false) === null)
+  sjekk('manglende konto stoppes uten kort', Boolean(manglerForFaktura({ ...firma, bankkonto: ' ' }, false)?.includes('kontonummer')))
+  sjekk('ingen profil stoppes', Boolean(manglerForFaktura(null, true)))
+
+  const naa = new Date('2027-01-05T10:00:00Z')
+  sjekk('betalt i dag godtas', betaltTidspunkt('2027-01-05', naa) === '2027-01-05T11:00:00.000Z')
+  sjekk('fremtidig og ugyldig dato avvises', ['2027-01-06', '2026-02-30', '', null].every((d) => betaltTidspunkt(d, naa) === null))
+
+  const input = { jobbType: 'Maler', timepris: 600, linjer: stue('helsparkling'), kundeadresse: 'Eksempelveien 1' }
+  const resultat = await genererTilbud(input, { sats: 25, inkludert: false })
+  sjekk('tilbudet har betalingsplan og sted', resultat.tilbudstekst.includes('30 % ved avtalt oppstart') && resultat.tilbudstekst.includes('Sted: Eksempelveien 1'))
+  const medFrist = await genererTilbud(input, { sats: 25, inkludert: false, fristDager: 7 })
+  sjekk('tilbudet bruker firmaets betalingsfrist', medFrist.tilbudstekst.includes('Betalingsfrist er 7 dager') && resultat.tilbudstekst.includes('Betalingsfrist er 14 dager'))
+  const beskrivelse = beskrivelseFraTilbud({ input, resultat })
+  sjekk('fakturateksten har arbeid og sted', beskrivelse.includes('helsparkling') && beskrivelse.includes('Sted: Eksempelveien 1'), beskrivelse)
+
+  const rad = {
+    id: 'x', invoice_number: 'F-1', user_id: 'u', tilbud_id: null, customer_id: 'c', amount: 1000, currency: 'nok',
+    status: 'draft', payment_type: null, pdf_url: null, stripe_checkout_session_id: null, stripe_payment_intent_id: null,
+    due_date: null, paid_at: null, created_at: '2027-01-05T10:00:00Z', public_token: 't', mva_sats: 25, mva_inkludert: false,
+    beskrivelse,
+  } as Parameters<typeof genererFakturaPdf>[0]
+  const pdf = (await genererFakturaPdf(rad, firma)).toString('latin1')
+  sjekk('fakturaen sier hva den gjelder', pdf.includes('Fakturaen gjelder') && pdf.includes('Sted: Eksempelveien 1'))
+  sjekk('fakturaen har kontonummer, men ikke kort i testmodus', pdf.includes('0000.00.00000') && !pdf.includes('/betal/'))
+  const lang = (await genererFakturaPdf({ ...rad, beskrivelse: Array(90).fill('Linje').join('\n') }, firma)).toString('latin1')
+  sjekk('lang beskrivelse gir flere sider', (lang.match(/\/Type \/Page\b/g) ?? []).length >= 2)
+  sjekk('mva-totalen er uendret', beregnMva(20475, 25, false).total === 25593.75)
+}
+
+mvaTester().then(fakturaTester).then(oppdragTester).then(() => {
+  const ANTALL = 271
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })

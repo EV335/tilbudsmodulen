@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from 'next/navigation'
 import type { OffentligFaktura } from '@/lib/payments'
 import { kundeStatusLabel, FAKTURA_STATUS_FARGE, kanBetales } from '@/lib/fakturaStatus'
 import { formatKr, formatDato } from '@/lib/format'
+import { kortbetalingAktiv } from '@/lib/kortbetaling'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
@@ -161,7 +162,13 @@ export default function OffentligBetalingsSide() {
           </Card>
         )}
 
-        {kanBetale && (
+        {kanBetale && !kortbetalingAktiv() && (
+          <Card padding="md">
+            <p>Betal til kontonummeret som står på fakturaen, og merk betalingen med fakturanummeret.</p>
+          </Card>
+        )}
+
+        {kanBetale && kortbetalingAktiv() && (
           <Card>
             <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-4">Betaling</div>
             {faktura.kundetype === 'bedrift' ? (

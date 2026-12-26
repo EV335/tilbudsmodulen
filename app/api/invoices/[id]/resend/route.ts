@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { hentFaktura } from '@/lib/payments'
-import { genererLagreOgSendFaktura } from '@/lib/invoice'
+import { genererLagreOgSendFaktura, hentFirmaForBruker } from '@/lib/invoice'
+import { manglerForFaktura } from '@/lib/fakturagrunnlag'
+import { kortbetalingAktiv } from '@/lib/kortbetaling'
 
 // Genererer PDF-en på nytt (fanger opp evt. endringer i firmaoppsett siden
 // sist) og sender den til kunden igjen. Fungerer for alle fakturastatuser —
@@ -24,6 +26,10 @@ export async function POST(_req: Request, { params }: { params: { id: string } }
         { status: 400 }
       )
     }
+
+    // En betalt faktura er en kvittering, og skal alltid kunne sendes.
+    const mangler = faktura.status === 'paid' ? null : manglerForFaktura(await hentFirmaForBruker(session.user.id), kortbetalingAktiv())
+    if (mangler) return NextResponse.json({ error: mangler }, { status: 400 })
 
     const { pdfUrl, epost } = await genererLagreOgSendFaktura(faktura)
 

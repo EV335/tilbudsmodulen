@@ -8,6 +8,7 @@ import {
 import { romTekst, type Rom } from '@/lib/mengde'
 import { formatKr, formatTall } from '@/lib/format'
 import { beregnMva, type MvaLinjer } from '@/lib/mva'
+import { malerVilkaar } from '@/lib/tilbudsvilkaar'
 
 export interface TilbudInput {
   jobbType: string
@@ -18,6 +19,8 @@ export interface TilbudInput {
   /** Fritekst til kunden, f.eks. «2 uker». Timene vises aldri til kunden. */
   varighet?: string
   kundenavn?: string
+  /** Stedet jobben gjøres. Står på tilbudet og fakturaen. */
+  kundeadresse?: string
   /**
    * Rommene jobben gjelder, slik de ble maalt.
    *
@@ -38,6 +41,8 @@ export interface MvaOppsett {
   sats: number
   /** Om prisen kalkulatoren regnet ut allerede inneholder mva. */
   inkludert: boolean
+  /** Firmaets betalingsfrist, så tilbudet og fakturaen sier det samme. */
+  fristDager?: number
 }
 
 export interface TilbudResult {
@@ -132,11 +137,18 @@ function linjeprisMerking(mva: MvaLinjer, inkludert: boolean): string | null {
   return inkludert ? 'priser inkl. mva' : 'priser eks. mva'
 }
 
+/** Vilkårene legges på i koden, aldri av AI-en. Bare maler har egne ennå. */
+function vilkaarFor(input: TilbudInput, sum: BeregnetSum, mva: MvaLinjer, fristDager?: number): string | null {
+  if (input.jobbType !== 'Maler') return null
+  return malerVilkaar(mva.total, sum.linjer.map((l) => l.operasjonId), fristDager)
+}
+
 function malbasertTekst(
   input: TilbudInput,
   sum: BeregnetSum,
   mva: MvaLinjer,
-  merking: string | null
+  merking: string | null,
+  vilkaar: string | null
 ): Omit<TilbudResult, 'kilde'> {
   const materialforbruk = `Materialer for ${input.jobbType.toLowerCase()}-arbeidet er beregnet til kr ${formatTall(
     sum.materialKr
@@ -149,7 +161,7 @@ function malbasertTekst(
 
   const tilbudstekst = `TILBUD${input.kundenavn ? ` – ${input.kundenavn}` : ''}
 
-Jobbtype: ${input.jobbType}${input.beskrivelse ? `\nBeskrivelse: ${input.beskrivelse}` : ''}
+Jobbtype: ${input.jobbType}${input.kundeadresse ? `\nSted: ${input.kundeadresse}` : ''}${input.beskrivelse ? `\nBeskrivelse: ${input.beskrivelse}` : ''}
 
 Omfang${merking ? ` (${merking})` : ''}:${rom ? `\nRom: ${rom}` : ''}
 ${sum.linjer.map(linjeTekst).join('\n')}
@@ -161,7 +173,7 @@ omfang avtales særskilt før arbeidet igangsettes.
 
 Tilbudet er gyldig i 14 dager.
 
-Med vennlig hilsen`
+${vilkaar ?? 'Med vennlig hilsen'}`
 
   return {
     pris: sum.prisKr,
@@ -234,7 +246,8 @@ export async function genererTilbud(
 
   const mva = beregnMva(sum.prisKr, mvaOppsett.sats, mvaOppsett.inkludert)
   const merking = linjeprisMerking(mva, mvaOppsett.inkludert)
-  const basis = malbasertTekst(input, sum, mva, merking)
+  const vilkaar = vilkaarFor(input, sum, mva, mvaOppsett.fristDager)
+  const basis = malbasertTekst(input, sum, mva, merking, vilkaar)
   const apiKey = process.env.OPENAI_API_KEY
 
   if (!apiKey || apiKey.startsWith('sk-mock')) {
@@ -317,7 +330,10 @@ export async function genererTilbud(
       ...basis,
       materialforbruk: String(parsed.materialforbruk ?? basis.materialforbruk),
       risikoanalyse: String(parsed.risikoanalyse),
-      tilbudstekst: tekst,
+      // Hilsenen fjernes, ellers står den midt i dokumentet med vilkårene under.
+      tilbudstekst: vilkaar
+        ? `${tekst.replace(/\n+med vennlig hilsen[\s\S]*$/i, '').trimEnd()}\n\n${vilkaar}`
+        : tekst,
       kilde: 'ai',
     }
   } catch (err) {
