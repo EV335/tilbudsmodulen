@@ -10,6 +10,15 @@ export const FAKTURA_STATUS_LABEL: Record<FakturaStatus, string> = {
   cancelled: 'Kansellert',
 }
 
+/**
+ * Statusen slik KUNDEN skal lese den. «Utkast» er haandverkerens ord for en
+ * faktura ingen har begynt aa betale; staar det paa papiret kunden faar, ser
+ * fakturaen ut som den ikke gjelder.
+ */
+export function kundeStatusLabel(status: FakturaStatus): string {
+  return FAKTURA_STATUS_LABEL[status === 'draft' ? 'pending' : status]
+}
+
 export const FAKTURA_STATUS_FARGE: Record<FakturaStatus, string> = {
   draft: 'text-black/40',
   pending: 'text-gold',

@@ -139,7 +139,11 @@ export default function HistorikkPage() {
               <Avviksmerke tilbud={tilbud} etterkalkyle={etterkalkyler[tilbud.id]} />
             </button>
             <div className="flex items-center gap-4 shrink-0">
-              <div className="text-xl font-black text-blue">{formatKr(tilbud.resultat.pris)}</div>
+              <div className="text-xl font-black text-blue">{formatKr(tilbud.resultat.mva?.total ?? tilbud.resultat.pris)}
+                {tilbud.resultat.mva && tilbud.resultat.mva.sats > 0 && (
+                  <span className="block text-xs font-medium text-black/50 text-right">inkl. mva</span>
+                )}
+              </div>
               <Link
                 href={`/historikk/etterkalkyle/${tilbud.id}`}
                 className="text-sm font-medium text-blue hover:underline"

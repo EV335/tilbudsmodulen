@@ -69,3 +69,25 @@ export function lesTall(verdi: unknown, maks: number): number | null | 'ugyldig'
   if (tall === null || !Number.isFinite(tall) || tall < 0 || tall > maks) return 'ugyldig'
   return tall
 }
+
+/**
+ * Tid slik en haandverker skriver den: «45 min», «1t30», «1:30», «7,5».
+ * Svaret er timer, avrundet til to desimaler. Et tall uten enhet er timer.
+ * Null for tomt, negativt eller uforstaaelig.
+ */
+export function tilTimer(tekst: string): number | null {
+  const s = tekst.trim().toLowerCase().replace(/\s+/g, '')
+  const rund = (n: number) => Math.round(n * 100) / 100
+
+  const kolon = s.match(/^(\d+):([0-5]\d)$/)
+  if (kolon) return rund(Number(kolon[1]) + Number(kolon[2]) / 60)
+
+  const minutter = s.match(/^(\d+(?:[.,]\d+)?)(?:minutter|minutt|min|m)\.?$/)
+  if (minutter) return rund(Number(minutter[1].replace(',', '.')) / 60)
+
+  const begge = s.match(/^(\d+)(?:timer|time|t)\.?(?:og)?([0-5]?\d)(?:minutter|minutt|min|m)?\.?$/)
+  if (begge) return rund(Number(begge[1]) + Number(begge[2]) / 60)
+
+  const n = tilTall(s.replace(/(?:timer|time|t)\.?$/, ''))
+  return n !== null && n >= 0 ? n : null
+}

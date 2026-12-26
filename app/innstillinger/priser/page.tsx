@@ -206,7 +206,9 @@ function OperasjonRad({
           </div>
           <div className="text-sm text-black/50">
             per {enhetEntallFor(op)}
-            {op.kilde === 'anslag' && ' · ikke markedsverifisert'}
+            {op.fastprisPerEnhet !== undefined
+              ? ' · fast pris, settes i kalkulatoren. Timer og materialer er bare til din egen kontroll.'
+              : op.kilde === 'anslag' && ' · ikke markedsverifisert'}
           </div>
         </div>
 

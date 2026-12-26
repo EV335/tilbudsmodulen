@@ -19,6 +19,7 @@ import {
   jobbmalerFor,
   grupperteOperasjoner,
   hentOperasjon,
+  omfangTekst,
 } from '@/lib/priser'
 import {
   maalOpp,
@@ -38,7 +39,7 @@ import { verifiserPris, tekstNevnerPrisen, genererTilbud } from '@/lib/ai'
 import { tilPdfTekst } from '@/lib/pdftekst'
 import { formatKr, maanedNokkel, formatMaaned } from '@/lib/format'
 import { lesTilgangsliste, harTilgang } from '@/lib/tilgang'
-import { tilTall, tilTallIOmraade, lesTall, tilFeltTekst } from '@/lib/tall'
+import { tilTimer, tilTall, tilTallIOmraade, lesTall, tilFeltTekst } from '@/lib/tall'
 import { erEpost, lesEpost } from '@/lib/epost'
 import { appUrl } from '@/lib/env'
 import {
@@ -55,6 +56,7 @@ import {
   type TreffPunkt,
 } from '@/lib/etterkalkyle'
 import { erForfalt } from '@/lib/fakturaStatus'
+import { cronGodkjent, proveGodkjent, varselMottaker, nedeMelding } from '@/lib/holdliv'
 
 let feil = 0
 function sjekk(navn: string, bestatt: boolean, detalj = '') {
@@ -748,7 +750,8 @@ const grupperingsfeil = FAGNAVN.filter((fagNavn) => {
 })
 sjekk('grupperingen mister ingen operasjon',
   grupperingsfeil.length === 0, grupperingsfeil.length ? grupperingsfeil.join(', ') : 'alle fag komplette')
-sjekk('maleren deles i flate- og stykkarbeid', grupperteOperasjoner('Maler').length === 2)
+sjekk('maleren deles i flatearbeid, stykkarbeid og fast pris',
+  grupperteOperasjoner('Maler').map((g) => g.navn).join() === 'Flatearbeid,Stykkarbeid,Fast pris per m²')
 sjekk('annet star udelt', grupperteOperasjoner('Annet').length === 1)
 
 // 32) Rommene lagres MED tilbudet og skrives ut i teksten kunden leser.
@@ -811,6 +814,56 @@ sjekk('entydige enheter trenger ikke flatevalg',
 sjekk('punkt og stk spiser ingen flate',
   flatenTil('punkt') === null && flatenTil('stk') === null)
 
+// 34) Holdliv -- cron-ruten som skal hindre at basen pauses igjen.
+//     Den forrige pausen tok appen ned i fem uker uten at noen merket det, saa
+//     hele poenget med testene under er at verken oppslaget eller varselet
+//     skal kunne slaa seg av stille.
+
+// Uten CRON_SECRET satt slipper kallet gjennom. Dette ER valget, ikke en
+// glipp: en glemt miljovariabel som gir 401 hver dag ville tatt bort baade
+// oppslaget og varselet -- altsaa gjenskapt feilen vi prover aa fjerne.
+sjekk('ingen hemmelighet satt slipper cron-kallet gjennom', cronGodkjent(null, undefined))
+sjekk('tom hemmelighet teller som ikke satt', cronGodkjent(null, '   '))
+
+// Er den satt, haandheves den fullt ut.
+sjekk('riktig bearer godkjennes', cronGodkjent('Bearer hemmelig', 'hemmelig'))
+sjekk('feil bearer avvises', !cronGodkjent('Bearer noe-annet', 'hemmelig'))
+sjekk('manglende header avvises naar hemmelighet er satt', !cronGodkjent(null, 'hemmelig'))
+sjekk('naken hemmelighet uten "Bearer " avvises', !cronGodkjent('hemmelig', 'hemmelig'))
+sjekk('hemmeligheten sammenlignes trimmet paa begge sider',
+  cronGodkjent('  Bearer hemmelig  ', ' hemmelig '))
+
+// Proevevarselet sender e-post hver gang. Uten hemmelighet skal det vaere
+// stengt, selv om den daglige sjekken fortsatt slipper gjennom.
+sjekk('proevevarselet er stengt uten hemmelighet', !proveGodkjent(null, ''))
+sjekk('proevevarselet er stengt med tom bearer og tom hemmelighet', !proveGodkjent('Bearer ', '   '))
+sjekk('proevevarselet krever riktig bearer', !proveGodkjent('Bearer noe-annet', 'hemmelig'))
+sjekk('proevevarselet aapnes med riktig bearer', proveGodkjent('Bearer hemmelig', 'hemmelig'))
+
+// Mottakeren av nedevarselet. VARSEL_EPOST foerst, ellers foerste konkrete
+// adresse i ALLOWED_EMAILS -- fallbacken finnes for at varslingen ikke skal
+// kreve at man husker én variabel mer.
+sjekk('VARSEL_EPOST vinner', varselMottaker('vakt@firma.no', 'even@firma.no') === 'vakt@firma.no')
+sjekk('faller tilbake paa foerste adresse i tilgangslista',
+  varselMottaker(undefined, 'even@firma.no, maler@annetfirma.no') === 'even@firma.no')
+// Et domene er ikke en adresse man kan sende til. Staar det bare domener i
+// lista, har vi ingen mottaker -- og det maa ruten si i loggen, ikke gjette.
+sjekk('et rent domene gir ingen mottaker', varselMottaker(undefined, '@firma.no') === null)
+sjekk('domenet hoppes over naar en adresse ogsaa staar der',
+  varselMottaker(undefined, '@firma.no, even@firma.no') === 'even@firma.no')
+sjekk('tom tilgangsliste gir ingen mottaker', varselMottaker(undefined, '') === null)
+sjekk('tom VARSEL_EPOST teller som ikke satt',
+  varselMottaker('  ', 'even@firma.no') === 'even@firma.no')
+
+// Meldingen skal si hva som er galt OG hva man gjor med det. Forrige gang
+// kostet feildiagnosen «prosjektet er slettet» to unodvendige oppsettskript --
+// ordet «Resume» i varselet er der for at neste mann ikke gjor samme feil.
+const melding = nedeMelding({ oppe: false, feil: 'fetch failed', ms: 10000 })
+sjekk('varselet nevner feilen', melding.includes('fetch failed'))
+sjekk('varselet nevner at prosjektet kan vaere pauset', melding.includes('pauset'))
+sjekk('varselet sier hva man gjor -- Resume', melding.includes('Resume'))
+sjekk('varselet sier at dataene er i behold', melding.includes('i behold'))
+
 // ---------------------------------------------------------------------------
 // Mva i tilbudet
 // ---------------------------------------------------------------------------
@@ -851,13 +904,161 @@ async function mvaTester() {
   sjekk('uten mva-sats: teksten sier at mva ikke er lagt til', t3.includes('Det er ikke lagt til mva på prisen.'))
   sjekk('uten mva-sats: ingen total inkl. mva', !t3.includes('inkl. mva'))
 
+  // Maleren, 2026-12-23: kunden skal aldri se timer. Da regner de ut timeprisen.
+  const nevnerTimer = (t: string) => /\d\s*(t|timer?)\b/i.test(t)
+  sjekk('kunden ser ingen timer i tilbudet', !nevnerTimer(t1), t1)
+  sjekk('timene finnes fortsatt for haandverkeren', paaToppen.tidsbrukTimer > 0)
+  sjekk('uten varighet staar det ingen varighetslinje', !t1.includes('varighet'))
+  const medVarighet = await genererTilbud({ ...jobb, varighet: ' 2 uker ' }, { sats: 25, inkludert: false })
+  sjekk('varigheten haandverkeren skriver, kommer med', medVarighet.tilbudstekst.includes('Estimert varighet: 2 uker\n'))
+  const timearbeid = await genererTilbud(
+    { jobbType: 'Annet', timepris: 600, linjer: [{ operasjonId: 'annet_timer', antall: 12 }] },
+    { sats: 0, inkludert: false }
+  )
+  sjekk('timearbeid viser heller ikke timer til kunden', !nevnerTimer(timearbeid.tilbudstekst), timearbeid.tilbudstekst)
+
+  const hel = await genererTilbud({ jobbType: 'Maler', timepris: 600, linjer: stue('helsparkling') }, { sats: 25, inkludert: false })
+  const t4 = vanligeMellomrom(hel.tilbudstekst)
+  sjekk('underlaget staar i tilbudet kunden leser', t4.includes('helsparkling'))
+  sjekk('mva legges paa den faste prisen', t4.includes('Samlet fastpris inkl. mva: kr 25 593,75'), t4)
+  sjekk('fast pris viser heller ikke timer', !nevnerTimer(t4))
+
   // AI-teksten maa gjengi totalen kunden betaler, ogsaa naar den har ore.
   sjekk('AI-tekst med ore godtas', tekstNevnerPrisen('Totalt kr 22 782,50 inkl. mva', 22782.5))
   sjekk('AI-tekst med bare netto avvises', !tekstNevnerPrisen('Totalt kr 18 226,-', 22782.5))
+
+  // Haandverkerens egen kostnad gikk til AI-en, som skrev den rett inn i tilbudet
+  // («Materialkostnad: 3 903,-»). Oppdaget 2026-12-26 paa et testtilbud.
+  let sendt = ''
+  const ekteFetch = globalThis.fetch
+  process.env.OPENAI_API_KEY = 'sk-test'
+  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    sendt = JSON.parse(String(init?.body)).messages[1].content
+    return new Response('{}', { status: 500 })
+  }) as typeof fetch
+  const stille = console.error
+  console.error = () => {}
+  await genererTilbud(jobb, { sats: 25, inkludert: false })
+  // Linjepriser uten «eks. mva» summerer ikke til totalen kunden ser.
+  const medAiTekst = async (tilbudstekst: string) => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ tilbudstekst, risikoanalyse: 'x' }) } }] }))) as typeof fetch
+    return (await genererTilbud(jobb, { sats: 25, inkludert: false })).kilde
+  }
+  const umerket = await medAiTekst('Vegger kr 18 226. Totalpris kr 22 782,50 inkl. mva.')
+  const merket = await medAiTekst('Vegger kr 18 226 eks. mva. Totalpris kr 22 782,50 inkl. mva.')
+  console.error = stille
+  globalThis.fetch = ekteFetch
+  delete process.env.OPENAI_API_KEY
+  sjekk('AI-tekst uten «eks. mva» paa linjene avvises', umerket === 'lokalt-estimat', umerket)
+  sjekk('AI-tekst med riktig merking godtas', merket === 'ai', merket)
+  sjekk('AI-en faar omfanget', sendt.includes('maling') || sendt.includes('Male'))
+  sjekk('AI-en faar aldri haandverkerens kostnader', !/materialkostnad|timepris|timer|margin/i.test(sendt), sendt)
 }
 
-mvaTester().then(() => {
-  const ANTALL = 186
+// ---------------------------------------------------------------------------
+// Fast pris per m2 etter underlag
+// ---------------------------------------------------------------------------
+//
+// Maleren, 2026-12-23: gips 230 kr/m2, helsparkling 350 kr/m2, hele jobben, eks.
+// mva. Han regner ikke i timer. Stua er 38,5 m2 vegg og 20 m2 tak.
+const stue = (type: string, ekstra = {}) =>
+  ['vegg', 'tak'].map((f) => ({ operasjonId: `maler_${type}_${f}`, antall: f === 'vegg' ? 38.5 : 20, ...ekstra }))
+const gips = beregnTilbud('Maler', stue('gips'), 600, 25)
+sjekk('gips: arealet ganger 230', gips.prisKr === 13455, String(gips.prisKr))
+sjekk('helsparkling: arealet ganger 350', beregnTilbud('Maler', stue('helsparkling'), 600, 25).prisKr === 20475)
+sjekk('timepris og margin endrer ikke en fast pris', beregnTilbud('Maler', stue('gips'), 900, 40).prisKr === 13455)
+sjekk('timene endrer ikke en fast pris',
+  beregnTilbud('Maler', stue('gips', { timerPerEnhet: 9 }), 600, 25).prisKr === 13455)
+sjekk('haandverkerens egen pris per m2 gjelder',
+  beregnTilbud('Maler', stue('gips', { fastprisPerEnhet: 200 }), 600, 25).prisKr === 11700)
+sjekk('marginen som vises er den virkelige',
+  gips.kostKr + gips.marginKr === gips.prisKr && Math.abs(gips.marginProsent - (100 * gips.marginKr) / gips.prisKr) < 0.1)
+sjekk('fast pris under kostnaden varsles',
+  beregnTilbud('Maler', stue('gips', { fastprisPerEnhet: 50 }), 600, 25).linjer.every((l) => !!l.advarsel))
+sjekk('fast pris paa null eller mindre gir ingen linje',
+  beregnTilbud('Maler', stue('gips', { fastprisPerEnhet: -5 }), 600, 25).linjer.length === 0)
+sjekk('fast pris kan ikke smugles inn paa andre operasjoner',
+  beregnTilbud('Maler', [{ operasjonId: 'maler_vegg', antall: 10, fastprisPerEnhet: 1 }], 600, 25).prisKr ===
+    beregnTilbud('Maler', [{ operasjonId: 'maler_vegg', antall: 10 }], 600, 25).prisKr)
+
+// ---------------------------------------------------------------------------
+// Bugrunde 2026-12-23
+// ---------------------------------------------------------------------------
+//
+// Databasen byttes ut med en falsk rad i minnet: vi stubber fetch, som
+// supabase-js bruker, og lar den respektere filteret paa status.
+async function fakturaTester() {
+  process.env.SUPABASE_URL = 'http://localhost:9'
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test'
+  const rad: Record<string, unknown> = { id: 'x', status: 'cancelled' }
+  const ekteFetch = globalThis.fetch
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const filter = new URL(String(url)).searchParams.get('status')
+    const treff = !filter || filter.replace(/^in\.\(|\)$/g, '').split(',').includes(String(rad.status))
+    if (treff) Object.assign(rad, JSON.parse(String(init?.body ?? '{}')))
+    return new Response(JSON.stringify(treff ? [rad] : []), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+
+  const { markerFakturaFeilet, settFakturaCheckoutSession } = await import('@/lib/payments')
+
+  // «failed» kan betales paa nytt. Et sent avvist kort aapnet derfor en
+  // kansellert faktura for betaling igjen.
+  await markerFakturaFeilet('x')
+  sjekk('avvist kort gjenaapner ikke en kansellert faktura', rad.status === 'cancelled', String(rad.status))
+  rad.status = 'pending'
+  await markerFakturaFeilet('x')
+  sjekk('avvist kort markerer en ventende faktura som feilet', rad.status === 'failed', String(rad.status))
+
+  // Betales fakturaen i en annen fane mens Stripe svarer, skal den forbli betalt.
+  rad.status = 'paid'
+  let stoppet = false
+  await settFakturaCheckoutSession('x', 'cs_1').catch(() => { stoppet = true })
+  sjekk('ny betaling nedgraderer ikke en betalt faktura', rad.status === 'paid', String(rad.status))
+  sjekk('ny betaling paa en betalt faktura stoppes', stoppet)
+  rad.status = 'draft'
+  await settFakturaCheckoutSession('x', 'cs_2')
+  sjekk('betaling paa et utkast gaar som for', rad.status === 'pending', String(rad.status))
+  globalThis.fetch = ekteFetch
+
+  const { genererFakturaPdf } = await import('@/lib/invoice')
+  const pdf = (await genererFakturaPdf(
+    {
+      id: 'x', invoice_number: 'F-1', user_id: 'u', tilbud_id: null, customer_id: 'c', amount: 1000,
+      currency: 'nok', status: 'draft', payment_type: null, pdf_url: null, stripe_checkout_session_id: null,
+      stripe_payment_intent_id: null, due_date: '2027-01-15', paid_at: null,
+      created_at: '2026-12-31T23:30:00Z', public_token: 't', mva_sats: 25, mva_inkludert: false,
+    },
+    null
+  )).toString('latin1')
+  sjekk('fakturaen kunden faar sier ikke «Utkast»', !pdf.includes('Utkast'))
+  // 23:30 UTC er 00:30 norsk tid. Serveren gaar paa UTC, og daterte fakturaen feil aar.
+  sjekk('fakturaen dateres i norsk tid', pdf.includes('Opprettet: 1.1.2027'))
+  // Fra tilbud til faktura: samme sum begge steder. Ingen faktura er laget fra et tilbud i drift ennaa.
+  const { fakturaBelop } = await import('@/lib/payments')
+  const { beregnMva } = await import('@/lib/mva')
+  const tilbudspris = beregnTilbud('Maler', stue('helsparkling'), 600, 25).prisKr
+  const fraTilbud = fakturaBelop({ amount: tilbudspris, mva_sats: 25, mva_inkludert: false } as Parameters<typeof fakturaBelop>[0])
+  sjekk('fakturaen krever samme sum som tilbudet', fraTilbud.total === 25593.75 && fraTilbud.total === beregnMva(tilbudspris, 25, false).total, String(fraTilbud.total))
+  sjekk('forfallsdatoen flytter seg ikke', pdf.includes('15.1.2027'))
+}
+
+sjekk('omfanget skrives med norsk komma',
+  omfangTekst('Maler', [{ operasjonId: 'maler_vegg', antall: 38.5 }]).startsWith('38,5 '))
+
+// Maleren tenker i minutter. «45 min» ble avvist, og «30» ble 30 timer.
+for (const [tekst, fasit] of [
+  ['45 min', 0.75], ['30m', 0.5], ['1t30', 1.5], ['1:30', 1.5], ['2 t 15 min', 2.25], ['1 time 30 min', 1.5],
+  ['12 timer', 12], ['7,5 t', 7.5], ['7,5', 7.5], ['12', 12], ['1:75', null], ['ca. mye', null], ['', null], ['-3', null],
+] as [string, number | null][]) {
+  sjekk(`timer: «${tekst}» leses riktig`, tilTimer(tekst) === fasit, String(tilTimer(tekst)))
+}
+
+mvaTester().then(fakturaTester).then(() => {
+  const ANTALL = 252
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })

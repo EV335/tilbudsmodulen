@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react'
 import type { Kunde } from '@/lib/payments'
 import type { LagretTilbud } from '@/lib/historikk'
 import { formatKr } from '@/lib/format'
+import { beregnMva } from '@/lib/mva'
 import { tilTall } from '@/lib/tall'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
@@ -44,7 +45,9 @@ function NyFakturaInnhold() {
   const [manueltBelop, setManueltBelop] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [mvaSats, setMvaSats] = useState(0)
-  const [mvaInkludert, setMvaInkludert] = useState(false)
+  // null = ikke valgt. Da foelger fakturaen tilbudet, eller firmaets standard.
+  const [mvaValg, setMvaValg] = useState<boolean | null>(null)
+  const [mvaStandard, setMvaStandard] = useState<boolean | null>(null)
   const [status2, setStatus2] = useState<'idle' | 'oppretter' | 'feil'>('idle')
   const [feilmelding, setFeilmelding] = useState<string | null>(null)
 
@@ -56,17 +59,22 @@ function NyFakturaInnhold() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         setMvaSats(Number(data?.mva_sats ?? 0))
-        setMvaInkludert(Boolean(data?.mva_inkludert_standard))
+        if (data) setMvaStandard(Boolean(data.mva_inkludert_standard))
       })
       .catch(() => setMvaSats(0))
 
     fetch('/api/customers')
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error('Henting av kunder feilet')
+        return res.json()
+      })
       .then((data: Kunde[]) => {
         setKunder(data)
         if (data.length > 0) setCustomerId(data[0].id)
       })
-      .catch(() => setKunder([]))
+      .catch(() => {
+        setFeilmelding('Klarte ikke å hente kundene. Last siden på nytt.')
+      })
 
     if (tilbudId) {
       // Hentet tidligere HELE tilbudshistorikken og fant ett element med
@@ -77,6 +85,14 @@ function NyFakturaInnhold() {
         .catch(() => setTilbud(null))
     }
   }, [status, tilbudId])
+
+  // Tilbudet kunden sa ja til, bestemmer om mva alt ligger i beloepet.
+  const tilbudMva = tilbud?.resultat.mva
+  const tilbudInkludert = tilbudMva && tilbudMva.sats > 0 ? tilbudMva.total === tilbud?.resultat.pris : null
+  const mvaInkludert = mvaValg ?? tilbudInkludert ?? mvaStandard ?? false
+  const grunnbelop = tilbudId ? tilbud?.resultat.pris : tilTall(manueltBelop)
+  const kundenBetaler = grunnbelop && grunnbelop > 0 ? beregnMva(grunnbelop, mvaSats, mvaInkludert).total : null
+  const avvikerFraTilbud = Boolean(tilbudMva && kundenBetaler !== null && kundenBetaler !== tilbudMva.total)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -106,7 +122,8 @@ function NyFakturaInnhold() {
           tilbudId: tilbudId || undefined,
           amount: belop ?? undefined,
           dueDate: dueDate || undefined,
-          mvaInkludert,
+          // Utelatt naar oppsettet ikke er hentet: da bruker serveren firmaets eget.
+          mvaInkludert: mvaValg ?? tilbudInkludert ?? mvaStandard ?? undefined,
         }),
       })
       const data = await res.json()
@@ -159,7 +176,8 @@ function NyFakturaInnhold() {
           <div className="bg-black/5 rounded-md p-4">
             <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">Fra tilbud</div>
             <div className="font-medium">
-              {tilbud.input.jobbType} · {formatKr(tilbud.resultat.pris)}
+              {tilbud.input.jobbType} · {formatKr(tilbudMva?.total ?? tilbud.resultat.pris)}
+              {tilbudMva && tilbudMva.sats > 0 ? ' inkl. mva' : ''}
             </div>
           </div>
         )}
@@ -194,15 +212,28 @@ function NyFakturaInnhold() {
         {mvaSats > 0 && (
           <Checkbox
             id="mva-inkludert"
-            label={`Beløpet over inkluderer ${mvaSats} % mva`}
+            label={tilbudId ? `${formatKr(grunnbelop ?? 0)} er allerede inkludert ${mvaSats} % mva` : `Beløpet over inkluderer ${mvaSats} % mva`}
             checked={mvaInkludert}
-            onChange={(e) => setMvaInkludert(e.target.checked)}
+            onChange={(e) => setMvaValg(e.target.checked)}
             hint={
               mvaInkludert
                 ? 'Kunden betaler beløpet som står. Mva bakes ut og spesifiseres på fakturaen.'
                 : `Mva legges på toppen — kunden betaler beløpet pluss ${mvaSats} %.`
             }
           />
+        )}
+
+        {mvaStandard !== null && kundenBetaler !== null && (
+          <p className="font-bold">
+            Kunden skal betale: {formatKr(kundenBetaler)}
+            {mvaSats > 0 ? ' inkl. mva' : ''}
+          </p>
+        )}
+
+        {mvaStandard !== null && avvikerFraTilbud && tilbudMva && (
+          <p className="text-sm text-amber-800 bg-amber-50 border-2 border-amber-300 rounded-md px-4 py-3 font-medium">
+            Tilbudet kunden fikk, var på {formatKr(tilbudMva.total)}. Sjekk mva-valget før du oppretter fakturaen.
+          </p>
         )}
 
         {feilmelding && (
