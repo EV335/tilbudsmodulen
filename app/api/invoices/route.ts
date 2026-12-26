@@ -73,11 +73,14 @@ export async function POST(req: NextRequest) {
     }
 
     // Ett oppslag — firmaet styrer både forfallsfrist og mva-sats.
-    const { data: firma } = await supabase
+    const { data: firma, error: firmafeil } = await supabase
       .from('firma')
       .select('betalingsbetingelser_dager, mva_sats, mva_inkludert_standard')
       .eq('user_id', session.user.id)
       .maybeSingle()
+    // Stopp heller enn aa lage en faktura som stille mangler mva. Samme valg som
+    // i /api/calc.
+    if (firmafeil) throw firmafeil
 
     let dueDate = body.dueDate || null
     if (!dueDate) {

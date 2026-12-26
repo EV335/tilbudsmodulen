@@ -8,7 +8,7 @@ import { LagretTilbud } from '@/lib/historikk'
 import { avvikProsent, fordelTimer, linjerFraResultat, type EtterkalkyleLinje } from '@/lib/etterkalkyle'
 import { enhetFlertallFor, finnOperasjon, omfangTekst } from '@/lib/priser'
 import { formatKr, formatDato } from '@/lib/format'
-import { tilTall, tilFeltTekst } from '@/lib/tall'
+import { tilTall, tilTimer, tilFeltTekst } from '@/lib/tall'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
 import Input from '@/components/ui/Input'
@@ -50,7 +50,7 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
   }, [status, params.tilbudId])
 
   const estimerteTimer = tilbud?.resultat.tidsbrukTimer ?? 0
-  const faktiskeTimer = tilTall(timer)
+  const faktiskeTimer = tilTimer(timer)
   const avvik =
     faktiskeTimer !== null && Number.isFinite(faktiskeTimer) && faktiskeTimer > 0
       ? avvikProsent(faktiskeTimer, estimerteTimer)
@@ -171,8 +171,8 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
             <div className="text-2xl font-black">{estimerteTimer.toLocaleString('nb-NO')} timer</div>
           </div>
           <div className="text-right">
-            <div className="text-sm text-black/50">Tilbudt pris</div>
-            <div className="text-2xl font-black">{formatKr(tilbud.resultat.pris)}</div>
+            <div className="text-sm text-black/50">Tilbudt pris{tilbud.resultat.mva?.sats ? ' inkl. mva' : ''}</div>
+            <div className="text-2xl font-black">{formatKr(tilbud.resultat.mva?.total ?? tilbud.resultat.pris)}</div>
           </div>
         </div>
 
@@ -183,8 +183,16 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
           autoFocus
           value={timer}
           onChange={(e) => setTimer(e.target.value)}
-          hint="Alle timene på jobben, slik du fører dem selv. Rigging og opprydding også."
+          hint="Alle timene på jobben, også rigging og opprydding. Skriv for eksempel 12, 7,5, 45 min eller 1t30."
         />
+
+        {timer.trim() !== '' && (
+          <p className="text-sm text-black/60 -mt-3" aria-live="polite">
+            {faktiskeTimer !== null && faktiskeTimer > 0
+              ? `Lagres som ${tilFeltTekst(faktiskeTimer)} timer.`
+              : 'Forstår ikke tiden. Skriv for eksempel 45 min eller 1t30.'}
+          </p>
+        )}
 
         {avvik !== null && (
           <div

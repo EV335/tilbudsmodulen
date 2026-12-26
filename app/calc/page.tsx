@@ -16,17 +16,25 @@ export default function CalcPage() {
   const { status } = useSession()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [satser, setSatser] = useState<Prissatser>({})
+  const [satser, setSatser] = useState<Prissatser | null>(null)
+  const [satserFeilet, setSatserFeilet] = useState(false)
   const firma = useFirma()
 
   // Brukerens egne satser. Feiler kallet, regner appen videre med standardene —
-  // det er bedre enn en kalkulator som ikke starter.
+  // det er bedre enn en kalkulator som ikke starter. Men det sies fra: ellers
+  // faar kunden en pris haandverkeren tror bygger paa hans egne tall.
   useEffect(() => {
     if (status !== 'authenticated') return
     fetch('/api/priser')
-      .then((res) => (res.ok ? res.json() : {}))
+      .then((res) => {
+        if (!res.ok) throw new Error('Henting av satser feilet')
+        return res.json()
+      })
       .then((data) => setSatser(data ?? {}))
-      .catch(() => setSatser({}))
+      .catch(() => {
+        setSatser({})
+        setSatserFeilet(true)
+      })
   }, [status])
 
   async function handleSubmit(input: TilbudInput) {
@@ -89,6 +97,16 @@ export default function CalcPage() {
         </a>
         .
       </p>
+      {satserFeilet && (
+        <p className="mb-6 text-sm text-amber-800 bg-amber-50 border-2 border-amber-300 rounded-md px-4 py-3 font-medium">
+          Klarte ikke å hente dine egne satser. Prisen regnes med standardsatsene. Last siden på nytt for å prøve igjen.
+        </p>
+      )}
+      {/* Skjemaet fyller inn materialsatsen paa foerste linje idet det tegnes. Kom
+          satsene etterpaa, sto standardsatsen igjen der uten at noen sa fra. */}
+      {satser === null ? (
+        <p className="text-white/50">Laster satsene dine...</p>
+      ) : (
       <InputForm
         onSubmit={handleSubmit}
         loading={loading}
@@ -100,10 +118,12 @@ export default function CalcPage() {
                 timepris: firma.standard_timepris,
                 marginProsent: firma.standard_margin_prosent,
                 fag: firma.standard_fag,
+                prisInklMva: Number(firma.mva_sats ?? 0) > 0 && Boolean(firma.mva_inkludert_standard),
               }
             : null
         }
       />
+      )}
     </Section>
   )
 }

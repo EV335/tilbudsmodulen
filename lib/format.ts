@@ -38,7 +38,9 @@ export function formatTall(n: number): string {
 }
 
 export function formatDato(iso: string): string {
-  return new Date(iso).toLocaleDateString('nb-NO')
+  // Alltid norsk tid: serveren hos Vercel gaar paa UTC, og en faktura laget rett
+  // etter midnatt fikk ellers gaarsdagens dato.
+  return new Date(iso).toLocaleDateString('nb-NO', { timeZone: 'Europe/Oslo' })
 }
 
 export function formatDatoTid(iso: string): string {

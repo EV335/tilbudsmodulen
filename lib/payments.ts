@@ -338,8 +338,13 @@ export async function opprettFaktura(userId: string, input: OpprettFakturaInput)
   return data as unknown as Faktura
 }
 
+// Statusene en betaling kan starte fra. Brukes som BETINGELSE i databasen, ikke
+// bare som sjekk i ruta: mellom sjekken og skrivingen ligger et kall til Stripe,
+// og i det vinduet kan fakturaen bli betalt eller kansellert.
+const BETALBARE_STATUSER: FakturaStatus[] = ['draft', 'pending', 'failed']
+
 export async function settFakturaCheckoutSession(invoiceId: string, sessionId: string): Promise<void> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('invoices')
     .update({
       stripe_checkout_session_id: sessionId,
@@ -348,14 +353,17 @@ export async function settFakturaCheckoutSession(invoiceId: string, sessionId: s
       updated_at: new Date().toISOString(),
     })
     .eq('id', invoiceId)
+    .in('status', BETALBARE_STATUSER)
+    .select('id')
 
   if (error) throw new Error(`Klarte ikke å oppdatere faktura med checkout-session: ${error.message}`)
+  if (!data?.length) throw new Error('Fakturaen ble betalt eller kansellert mens betalingen startet.')
 }
 
 // Kun intern — rutene går via klargjorPaymentIntent(), som også gjenbruker en
 // eksisterende PaymentIntent i stedet for å lage en ny per sidevisning.
 async function settFakturaPaymentIntent(invoiceId: string, paymentIntentId: string): Promise<void> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('invoices')
     .update({
       stripe_payment_intent_id: paymentIntentId,
@@ -364,8 +372,11 @@ async function settFakturaPaymentIntent(invoiceId: string, paymentIntentId: stri
       updated_at: new Date().toISOString(),
     })
     .eq('id', invoiceId)
+    .in('status', BETALBARE_STATUSER)
+    .select('id')
 
   if (error) throw new Error(`Klarte ikke å oppdatere faktura med payment intent: ${error.message}`)
+  if (!data?.length) throw new Error('Fakturaen ble betalt eller kansellert mens betalingen startet.')
 }
 
 // PaymentIntent-statuser der intenten fortsatt kan betales av kunden.
@@ -461,11 +472,14 @@ export async function kansellerFaktura(userId: string, id: string): Promise<Fakt
   return data as unknown as Faktura | null
 }
 
+// «failed» kan betales paa nytt. Uten betingelsen aapnet et sent avvist kort en
+// kansellert faktura for betaling igjen.
 export async function markerFakturaFeilet(invoiceId: string): Promise<void> {
   const { error } = await supabase
     .from('invoices')
     .update({ status: 'failed', updated_at: new Date().toISOString() })
     .eq('id', invoiceId)
+    .in('status', BETALBARE_STATUSER)
 
   if (error) throw new Error(`Klarte ikke å markere faktura som feilet: ${error.message}`)
 }

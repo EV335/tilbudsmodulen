@@ -1,8 +1,9 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { TilbudInput, TilbudResult } from '@/lib/ai'
-import { formatKr } from '@/lib/format'
+import { formatKr, formatTall } from '@/lib/format'
 import { omfangTekst } from '@/lib/priser'
 import { tilPdfTekst } from '@/lib/pdftekst'
 import { useFirma, type Firma } from '@/components/FirmaProvider'
@@ -148,8 +149,26 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
   return (
     <div className="space-y-6">
       <Card>
-        <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">Totalpris</div>
-        <div className="text-5xl md:text-6xl font-black text-blue">{formatKr(resultat.pris)}</div>
+        <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">
+          {resultat.mva?.sats ? 'Totalpris inkl. mva' : 'Totalpris'}
+        </div>
+        <div className="text-5xl md:text-6xl font-black text-blue">
+          {formatKr(resultat.mva?.total ?? resultat.pris)}
+        </div>
+        {resultat.mva && resultat.mva.sats > 0 && (
+          <div className="text-sm text-black/50 mt-2">
+            {formatKr(resultat.mva.grunnlag)} + {formatTall(resultat.mva.sats)} % mva ({formatKr(resultat.mva.mva)})
+          </div>
+        )}
+        {resultat.mva?.sats === 0 && (
+          <div className="mt-3 text-sm text-amber-800 bg-amber-50 border border-amber-300 rounded px-3 py-2">
+            Det er ikke lagt til mva. Er firmaet mva-registrert, slå det på under{' '}
+            <Link href="/innstillinger/firma" className="underline font-medium">
+              Mitt firma
+            </Link>{' '}
+            og beregn på nytt.
+          </div>
+        )}
         <div className="text-sm text-black/50 mt-2">
           {input.jobbType} · {omfangTekst(input.jobbType, input.linjer, input.romstorrelseM2)}
           {input.kundenavn ? ` · ${input.kundenavn}` : ''}
@@ -160,7 +179,7 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Card padding="md">
           <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">Tidsbruk</div>
-          <div className="text-3xl font-black">{resultat.tidsbrukTimer} t</div>
+          <div className="text-3xl font-black">{formatTall(resultat.tidsbrukTimer)} t</div>
         </Card>
         <Card padding="md">
           <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">Materialkostnad</div>
@@ -168,7 +187,7 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
         </Card>
         <Card padding="md">
           <div className="text-sm font-bold text-black/50 uppercase tracking-wide mb-1">Margin</div>
-          <div className="text-3xl font-black text-gold">{resultat.marginProsent}%</div>
+          <div className="text-3xl font-black text-gold">{formatTall(resultat.marginProsent)} %</div>
           <div className="text-sm text-black/50 mt-1">{formatKr(resultat.marginKr)}</div>
         </Card>
       </div>
@@ -181,13 +200,14 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
               <div key={`${l.operasjonId}-${i}`} className="pb-3 border-b border-black/10 last:border-0 last:pb-0">
                 <div className="flex justify-between gap-4 font-bold">
                   <span>
-                    {l.navn} — {l.antall} {l.enhetstekst}
+                    {l.navn} — {formatTall(l.antall)} {l.enhetstekst}
                   </span>
                   <span className="shrink-0">{formatKr(l.prisKr)}</span>
                 </div>
                 <div className="text-sm text-black/50 mt-1">
-                  {l.timer} t arbeid ({formatKr(l.arbeidKr)}) + materialer ({formatKr(l.materialKr)}) ={' '}
-                  {formatKr(l.prisPerEnhet)} per {l.enhetstekstEntall}
+                  {l.fastpris
+                    ? `Fast pris: ${formatKr(l.prisPerEnhet)} per ${l.enhetstekstEntall}. Anslått ${formatTall(l.timer)} t arbeid (${formatKr(l.arbeidKr)}) og materialer (${formatKr(l.materialKr)}).`
+                    : `${formatTall(l.timer)} t arbeid (${formatKr(l.arbeidKr)}) + materialer (${formatKr(l.materialKr)}) = ${formatKr(l.prisPerEnhet)} per ${l.enhetstekstEntall}`}
                 </div>
                 {l.advarsel && (
                   <div className="mt-2 text-sm text-amber-800 bg-amber-50 border border-amber-300 rounded px-3 py-2">
@@ -240,7 +260,11 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
           <Textarea
             id="tilbudstekst"
             value={tilbudstekst}
-            onChange={(e) => setTilbudstekst(e.target.value)}
+            onChange={(e) => {
+              setTilbudstekst(e.target.value)
+              // Ellers sto det «Oppdatert i historikk» om tekst som ikke var lagret.
+              setLagretStatus('idle')
+            }}
             rows={14}
             className="font-sans leading-relaxed"
           />

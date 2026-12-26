@@ -1,3 +1,5 @@
+import { formatTall } from '@/lib/format'
+
 // Prisbibliotek — kalibrert mot norske markedspriser august 2026.
 //
 // MODELLEN: et tilbud består av LINJER, ikke ett tall. En malerjobb kan være
@@ -43,6 +45,11 @@ export interface Operasjon {
   enhet: Enhet
   /** Timer per enhet — produktivitetsnormen. Dette er tallet som kalibreres. */
   timerPerEnhet: number
+  /**
+   * Fast pris per enhet, eks. mva, for hele jobben. Satt = prisen er antall x
+   * denne, og timer og materialer er bare haandverkerens interne kontroll.
+   */
+  fastprisPerEnhet?: number
   /** Materialkostnad per enhet i kroner. Kan overstyres per linje. */
   materialPerEnhet: number
   /** Ferdig markedspris per enhet, inkl. materialer og margin. Kun til kontroll. */
@@ -100,6 +107,9 @@ export interface Fag {
   /** De vanligste jobbene i faget. Tom liste er gyldig. */
   jobbmaler?: Jobbmal[]
 }
+
+const FASTPRIS_HJELP =
+  'Hele jobben: sparkling, grunning, to strøk og materialer. Utgangsprisen er fra én maler, så sett din egen.'
 
 export const FAG: Record<string, Fag> = {
   Maler: {
@@ -191,8 +201,68 @@ export const FAG: Record<string, Fag> = {
         kilde: 'anslag',
         hjelpetekst: 'Karm og ramme. Ikke markedsverifisert sats.',
       },
+      // Hele jobben til fast pris, etter underlag. Prisene er EN malers (2026-12-23),
+      // eks. mva. Timer for helsparkling er regnet ut av hans 12 timer paa 58,5 m2.
+      // Timer for gips og alle materialtall er anslag, og brukes bare til aa vise
+      // haandverkeren hva han sitter igjen med.
+      {
+        id: 'maler_gips_vegg',
+        navn: 'Vegger på gips, med sparkling, grunning og 2 strøk',
+        enhet: 'm2_vegg',
+        gruppe: 'Fast pris per m²',
+        fastprisPerEnhet: 230,
+        timerPerEnhet: 0.15,
+        materialPerEnhet: 55,
+        kilde: 'anslag',
+        hjelpetekst: FASTPRIS_HJELP,
+      },
+      {
+        id: 'maler_gips_tak',
+        navn: 'Tak på gips, med sparkling, grunning og 2 strøk',
+        enhet: 'm2_tak',
+        gruppe: 'Fast pris per m²',
+        fastprisPerEnhet: 230,
+        timerPerEnhet: 0.15,
+        materialPerEnhet: 60,
+        kilde: 'anslag',
+        hjelpetekst: FASTPRIS_HJELP,
+      },
+      {
+        id: 'maler_helsparkling_vegg',
+        navn: 'Vegger med helsparkling, grunning og 2 strøk',
+        enhet: 'm2_vegg',
+        gruppe: 'Fast pris per m²',
+        fastprisPerEnhet: 350,
+        timerPerEnhet: 0.21,
+        materialPerEnhet: 65,
+        kilde: 'anslag',
+        hjelpetekst: FASTPRIS_HJELP,
+      },
+      {
+        id: 'maler_helsparkling_tak',
+        navn: 'Tak med helsparkling, grunning og 2 strøk',
+        enhet: 'm2_tak',
+        gruppe: 'Fast pris per m²',
+        fastprisPerEnhet: 350,
+        timerPerEnhet: 0.21,
+        materialPerEnhet: 70,
+        kilde: 'anslag',
+        hjelpetekst: FASTPRIS_HJELP,
+      },
     ],
     jobbmaler: [
+      {
+        id: 'maler_rom_gips',
+        navn: 'Gips — vegger og tak',
+        beskrivelse: 'Fast pris per m², hele jobben.',
+        linjer: [{ operasjonId: 'maler_gips_vegg' }, { operasjonId: 'maler_gips_tak' }],
+      },
+      {
+        id: 'maler_rom_helsparkling',
+        navn: 'Helsparkling — vegger og tak',
+        beskrivelse: 'Fast pris per m², hele jobben.',
+        linjer: [{ operasjonId: 'maler_helsparkling_vegg' }, { operasjonId: 'maler_helsparkling_tak' }],
+      },
       {
         id: 'maler_rom',
         navn: 'Ett rom — vegger og tak',
@@ -528,6 +598,8 @@ export interface TilbudLinjeInput {
   antall: number
   timerPerEnhet?: number
   materialPerEnhet?: number
+  /** Bare for operasjoner med fast pris. Utelatt = operasjonens egen. */
+  fastprisPerEnhet?: number
 }
 
 /** Brukerens egne satser, hentet fra `prissatser`-tabellen. Kun det som er endret. */
@@ -561,6 +633,8 @@ export interface BeregnetLinje {
   kostKr: number
   prisKr: number
   prisPerEnhet: number
+  /** Prisen er fast per enhet, ikke regnet av timer. */
+  fastpris?: boolean
   /** Satt når prisen havner utenfor markedsbåndet, eller når satsen ikke er verifisert. */
   advarsel?: string
 }
@@ -598,11 +672,23 @@ export function beregnLinje(
   const arbeidKr = Math.round(timer * timepris)
   const materialKr = Math.round(linje.antall * materialPerEnhet)
   const kostKr = arbeidKr + materialKr
-  const prisKr = Math.round(kostKr / (1 - marginProsent / 100))
+  // Fast pris gjelder bare operasjoner som er laget for det, ellers kunne en
+  // klient satt hvilken pris den ville paa hvilken linje som helst.
+  const fastpris =
+    op.fastprisPerEnhet === undefined ? undefined : linje.fastprisPerEnhet ?? op.fastprisPerEnhet
+  if (fastpris !== undefined && (!Number.isFinite(fastpris) || fastpris <= 0)) return null
+  const prisKr =
+    fastpris !== undefined
+      ? Math.round(linje.antall * fastpris)
+      : Math.round(kostKr / (1 - marginProsent / 100))
   const prisPerEnhet = Math.round(prisKr / linje.antall)
 
   let advarsel: string | undefined
-  if (op.markedLav && op.markedHoy) {
+  if (fastpris !== undefined) {
+    if (prisKr < kostKr) {
+      advarsel = `${formatTall(fastpris)} kr per ${enhetEntallFor(op)} dekker ikke beregnet arbeid og materialer. Sjekk at du ikke taper penger.`
+    }
+  } else if (op.markedLav && op.markedHoy) {
     if (prisPerEnhet > op.markedHoy) {
       advarsel = `${prisPerEnhet} kr per ${enhetEntallFor(op)} ligger over markedet (${op.markedLav}–${op.markedHoy} kr). Kunden vil trolig finne det billigere.`
     } else if (prisPerEnhet < op.markedLav) {
@@ -627,6 +713,7 @@ export function beregnLinje(
     kostKr,
     prisKr,
     prisPerEnhet,
+    ...(fastpris !== undefined ? { fastpris: true } : {}),
     advarsel,
   }
 }
@@ -665,7 +752,11 @@ export function beregnTilbud(
     arbeidKr,
     materialKr,
     kostKr,
-    marginProsent: margin,
+    // Med fast pris bestemmer ikke marginen prisen. Da vises den som faktisk ble.
+    marginProsent:
+      prisKr > 0 && beregnede.some((l) => l.fastpris)
+        ? Math.round(((prisKr - kostKr) / prisKr) * 1000) / 10
+        : margin,
     marginKr: prisKr - kostKr,
     prisKr,
   }
@@ -682,11 +773,11 @@ export function omfangTekst(jobbType: string, linjer?: TilbudLinjeInput[], romst
     return linjer
       .map((l) => {
         const op = hentOperasjon(jobbType, l.operasjonId)
-        return op ? `${l.antall} ${enhetFlertallFor(op)}` : `${l.antall}`
+        return op ? `${formatTall(l.antall)} ${enhetFlertallFor(op)}` : formatTall(l.antall)
       })
       .join(' + ')
   }
-  return romstorrelseM2 ? `${romstorrelseM2} m²` : 'omfang ikke oppgitt'
+  return romstorrelseM2 ? `${formatTall(romstorrelseM2)} m²` : 'omfang ikke oppgitt'
 }
 
 /**

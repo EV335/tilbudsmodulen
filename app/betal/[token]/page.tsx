@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import type { OffentligFaktura } from '@/lib/payments'
-import { FAKTURA_STATUS_LABEL, FAKTURA_STATUS_FARGE, kanBetales } from '@/lib/fakturaStatus'
+import { kundeStatusLabel, FAKTURA_STATUS_FARGE, kanBetales } from '@/lib/fakturaStatus'
 import { formatKr, formatDato } from '@/lib/format'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
@@ -113,7 +113,7 @@ export default function OffentligBetalingsSide() {
         <Card>
           <div className="flex items-center justify-between mb-4 flex-wrap gap-4">
             <div className={`text-lg font-black ${FAKTURA_STATUS_FARGE[faktura.status]}`}>
-              {FAKTURA_STATUS_LABEL[faktura.status]}
+              {kundeStatusLabel(faktura.status)}
             </div>
             <div className="text-right">
               <div className="text-3xl font-black text-blue">{formatKr(faktura.mva.total)}</div>

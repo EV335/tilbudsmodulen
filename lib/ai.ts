@@ -6,7 +6,8 @@ import {
   TilbudLinjeInput,
 } from '@/lib/priser'
 import { romTekst, type Rom } from '@/lib/mengde'
-import { formatTall } from '@/lib/format'
+import { formatKr, formatTall } from '@/lib/format'
+import { beregnMva, type MvaLinjer } from '@/lib/mva'
 
 export interface TilbudInput {
   jobbType: string
@@ -14,6 +15,8 @@ export interface TilbudInput {
   linjer: TilbudLinjeInput[]
   marginProsent?: number
   beskrivelse?: string
+  /** Fritekst til kunden, f.eks. «2 uker». Timene vises aldri til kunden. */
+  varighet?: string
   kundenavn?: string
   /**
    * Rommene jobben gjelder, slik de ble maalt.
@@ -29,8 +32,19 @@ export interface TilbudInput {
   materialkost?: number
 }
 
+/** Firmaets mva-oppsett — de samme to feltene som fakturaen bruker. */
+export interface MvaOppsett {
+  /** 0 = ikke mva-registrert, eller ikke satt opp ennå. */
+  sats: number
+  /** Om prisen kalkulatoren regnet ut allerede inneholder mva. */
+  inkludert: boolean
+}
+
 export interface TilbudResult {
+  /** Beløpet fakturaen tar utgangspunkt i. Kunden betaler `mva.total`. */
   pris: number
+  /** Mva slik den var da tilbudet ble laget. Mangler på tilbud fra før 2026-12-23. */
+  mva?: MvaLinjer
   tidsbrukTimer: number
   materialforbruk: string
   materialkostTotal: number
@@ -64,11 +78,20 @@ Svar KUN med et gyldig JSON-objekt (ingen markdown) med nøyaktig disse feltene:
 }
 
 Regler:
+- Oppgi totalprisInklMva som prisen kunden betaler, og skriv at den er inkl. mva. Er den ikke oppgitt, bruk samletPris og skriv at det ikke er lagt til mva.
+- Oppgi alltid om linjeprisene er inkl. eller eks. mva, slik linjepriser sier.
 - Gjenta prisen nøyaktig slik den er oppgitt. Ikke rund av, ikke juster, ikke foreslå noe annet tall.
 - Ikke finn på tillegg, rabatter eller forbehold som ikke følger av det du har fått.
+- Oppgi aldri antall timer eller timepris. Er varighet oppgitt, gjengi den ordrett. Ellers skriver du ingenting om tid.
+- Oppgi aldri materialkostnad, margin eller andre av håndverkerens egne kostnader.
+- Skriv «kr» foran alle beløp.
 - Skriv kort og profesjonelt. Ingen fyllord, ingen overtalelse.`
 
+// Kunden skal aldri se timer: da regner de ut timeprisen, og pruter paa den i
+// stedet for paa jobben. Tilbakemelding fra maleren 2026-12-23. Timearbeid har
+// timer som enhet, saa der utelates mengden.
 function linjeTekst(l: BeregnetLinje): string {
+  if (l.enhet === 'time') return `- ${l.navn}: kr ${formatTall(l.prisKr)},-`
   return `- ${l.navn}: ${formatTall(l.antall)} ${l.enhetstekst} — kr ${formatTall(l.prisKr)},-`
 }
 
@@ -83,10 +106,38 @@ function linjeTekst(l: BeregnetLinje): string {
  * som peker mistanken mot modellen i stedet for mot sammenligningen.
  */
 export function tekstNevnerPrisen(tekst: string, prisKr: number): boolean {
-  return tekst.replace(/\D/g, '').includes(String(prisKr))
+  // 22 782,50 skrives med to desimaler i teksten, men er 22782.5 som tall.
+  const harOre = Math.round(prisKr * 100) % 100 !== 0
+  const sifre = harOre ? String(Math.round(prisKr * 100)) : String(Math.round(prisKr))
+  return tekst.replace(/\D/g, '').includes(sifre)
 }
 
-function malbasertTekst(input: TilbudInput, sum: BeregnetSum): Omit<TilbudResult, 'kilde'> {
+/**
+ * Prislinjene kunden leser. Totalen inkl. mva står først: en
+ * privatkunde leser det ene tallet som sluttprisen, og fakturaen må bli den samme.
+ */
+function prisTekst(mva: MvaLinjer): string {
+  if (mva.sats === 0) {
+    return `Samlet fastpris: ${formatKr(mva.total)}
+Det er ikke lagt til mva på prisen.`
+  }
+  return `Samlet fastpris inkl. mva: ${formatKr(mva.total)}
+Sum eks. mva: ${formatKr(mva.grunnlag)}
+Mva ${formatTall(mva.sats)} %: ${formatKr(mva.mva)}`
+}
+
+/** Hvilken side av mva linjeprisene står på. null når det ikke er noen mva. */
+function linjeprisMerking(mva: MvaLinjer, inkludert: boolean): string | null {
+  if (mva.sats === 0) return null
+  return inkludert ? 'priser inkl. mva' : 'priser eks. mva'
+}
+
+function malbasertTekst(
+  input: TilbudInput,
+  sum: BeregnetSum,
+  mva: MvaLinjer,
+  merking: string | null
+): Omit<TilbudResult, 'kilde'> {
   const materialforbruk = `Materialer for ${input.jobbType.toLowerCase()}-arbeidet er beregnet til kr ${formatTall(
     sum.materialKr
   )},- basert på omfanget i tilbudet. Faktisk forbruk bekreftes ved befaring.`
@@ -94,16 +145,16 @@ function malbasertTekst(input: TilbudInput, sum: BeregnetSum): Omit<TilbudResult
   const risikoanalyse = `Prisen bygger på oppgitt omfang og normal tidsbruk for ${input.jobbType.toLowerCase()}-arbeid. Skjulte forhold, dårlig tilgjengelighet eller avvik i underlaget kan øke tidsbruk og materialkostnad. Ved usikkerhet anbefales befaring før prisen bekreftes.`
 
   const rom = input.rom ? romTekst(input.rom) : null
+  const varighet = input.varighet?.trim()
 
   const tilbudstekst = `TILBUD${input.kundenavn ? ` – ${input.kundenavn}` : ''}
 
 Jobbtype: ${input.jobbType}${input.beskrivelse ? `\nBeskrivelse: ${input.beskrivelse}` : ''}
 
-Omfang:${rom ? `\nRom: ${rom}` : ''}
+Omfang${merking ? ` (${merking})` : ''}:${rom ? `\nRom: ${rom}` : ''}
 ${sum.linjer.map(linjeTekst).join('\n')}
 
-Samlet fastpris: kr ${formatTall(sum.prisKr)},-
-Estimert tidsbruk: ${formatTall(sum.timer)} timer.
+${prisTekst(mva)}${varighet ? `\nEstimert varighet: ${varighet}` : ''}
 
 Prisen inkluderer arbeid og materialer som beskrevet over. Tillegg utover avtalt
 omfang avtales særskilt før arbeidet igangsettes.
@@ -114,6 +165,7 @@ Med vennlig hilsen`
 
   return {
     pris: sum.prisKr,
+    mva,
     tidsbrukTimer: sum.timer,
     materialforbruk,
     materialkostTotal: sum.materialKr,
@@ -170,14 +222,19 @@ export function verifiserPris(
   return null
 }
 
-export async function genererTilbud(input: TilbudInput): Promise<TilbudResult> {
+export async function genererTilbud(
+  input: TilbudInput,
+  mvaOppsett: MvaOppsett
+): Promise<TilbudResult> {
   const sum = beregnTilbud(input.jobbType, input.linjer ?? [], input.timepris, input.marginProsent)
 
   if (sum.linjer.length === 0) {
     throw new Error('Tilbudet har ingen gyldige linjer.')
   }
 
-  const basis = malbasertTekst(input, sum)
+  const mva = beregnMva(sum.prisKr, mvaOppsett.sats, mvaOppsett.inkludert)
+  const merking = linjeprisMerking(mva, mvaOppsett.inkludert)
+  const basis = malbasertTekst(input, sum, mva, merking)
   const apiKey = process.env.OPENAI_API_KEY
 
   if (!apiKey || apiKey.startsWith('sk-mock')) {
@@ -212,13 +269,15 @@ export async function genererTilbud(input: TilbudInput): Promise<TilbudResult> {
               rom: (input.rom ? romTekst(input.rom) : null) || undefined,
               omfang: sum.linjer.map((l) => ({
                 arbeid: l.navn,
-                antall: l.antall,
-                enhet: l.enhetstekst,
+                ...(l.enhet === 'time' ? {} : { antall: l.antall, enhet: l.enhetstekst }),
                 pris: l.prisKr,
               })),
+              linjepriser: merking || undefined,
               samletPris: sum.prisKr,
-              tidsbrukTimer: sum.timer,
-              materialkostnad: sum.materialKr,
+              mvaSatsProsent: mva.sats || undefined,
+              mvaBelop: mva.sats ? mva.mva : undefined,
+              totalprisInklMva: mva.sats ? mva.total : undefined,
+              varighet: input.varighet?.trim() || undefined,
             }),
           },
         ],
@@ -244,8 +303,14 @@ export async function genererTilbud(input: TilbudInput): Promise<TilbudResult> {
 
     // Siste skanse: nevner teksten et annet totalbeløp enn det vi regnet ut,
     // er den ubrukelig uansett hvor godt den er skrevet. Da tar malen over.
-    if (!tekstNevnerPrisen(tekst, sum.prisKr)) {
-      throw new Error('AI-teksten gjengir ikke prisen som ble regnet ut')
+    if (!tekstNevnerPrisen(tekst, mva.total) || !/mva/i.test(tekst)) {
+      throw new Error('AI-teksten gjengir ikke prisen kunden skal betale, eller nevner ikke mva')
+    }
+
+    // Linjene er eks. mva og totalen inkl. Sier ikke teksten det, ser regnestykket
+    // feil ut for kunden. Modellen glemte det i ett av fire testtilbud 2026-12-26.
+    if (mva.sats && !mvaOppsett.inkludert && !/(eks|ekskl|uten)\.?\s*mva/i.test(tekst)) {
+      throw new Error('AI-teksten merker ikke linjeprisene eks. mva')
     }
 
     return {

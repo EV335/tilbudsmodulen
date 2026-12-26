@@ -234,7 +234,7 @@ export default function OversiktPage() {
             <Nokkeltall
               etikett="Tilbud denne måneden"
               verdi={String(tilbudDenne.length)}
-              under={`${formatKr(summer(tilbudDenne.map((t) => t.resultat.pris)))} tilbudt`}
+              under={`${formatKr(summer(tilbudDenne.map((t) => t.resultat.pris)))} tilbudt eks. mva-tillegg`}
               fotnote={
                 tilbudForrige.length > 0
                   ? `${tilbudForrige.length} forrige måned`
@@ -355,7 +355,7 @@ export default function OversiktPage() {
                           {formatDato(t.opprettet)}
                         </span>
                       </span>
-                      <span className="font-black text-blue shrink-0">{formatKr(t.resultat.pris)}</span>
+                      <span className="font-black text-blue shrink-0">{formatKr(t.resultat.mva?.total ?? t.resultat.pris)}</span>
                     </button>
                   </li>
                 ))}
