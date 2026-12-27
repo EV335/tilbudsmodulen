@@ -9,6 +9,8 @@ import { avvikProsent, sumEstimerteTimer, type Etterkalkyle } from '@/lib/etterk
 import { formatKr, formatDatoTid } from '@/lib/format'
 import { omfangTekst } from '@/lib/priser'
 import { leggTilbudIOkt } from '@/lib/tilbudsokt'
+import { lenkeStatus, type LenkeInfo } from '@/lib/tilbudslenke'
+import { TONE } from '@/components/DelTilbud'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
@@ -18,6 +20,7 @@ export default function HistorikkPage() {
   const { status } = useSession()
   const [liste, setListe] = useState<LagretTilbud[] | null>(null)
   const [etterkalkyler, setEtterkalkyler] = useState<Record<string, Etterkalkyle>>({})
+  const [lenker, setLenker] = useState<Record<string, LenkeInfo>>({})
   const [feil, setFeil] = useState<string | null>(null)
 
   useEffect(() => {
@@ -27,6 +30,11 @@ export default function HistorikkPage() {
   }, [status])
 
   async function hentListe() {
+    // Som etterkalkylen: et tillegg som ikke skal velte lista.
+    fetch('/api/tilbud/lenker')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rader: LenkeInfo[]) => setLenker(Object.fromEntries(rader.map((l) => [l.tilbudId, l]))))
+      .catch(() => {})
     try {
       const res = await fetch('/api/tilbud')
       if (!res.ok) throw new Error('Henting feilet')
@@ -62,7 +70,10 @@ export default function HistorikkPage() {
     setFeil(null)
     try {
       const res = await fetch(`/api/tilbud/${id}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('Sletting feilet')
+      if (!res.ok) {
+        setFeil((await res.json().catch(() => null))?.error ?? 'Klarte ikke å slette tilbudet. Prøv igjen.')
+        return
+      }
       setListe((prev) => prev?.filter((t) => t.id !== id) ?? null)
       setEtterkalkyler((prev) => {
         const ny = { ...prev }
@@ -136,6 +147,7 @@ export default function HistorikkPage() {
                 {omfangTekst(tilbud.input.jobbType, tilbud.input.linjer, tilbud.input.romstorrelseM2)} ·{' '}
                 {formatDatoTid(tilbud.opprettet)}
               </div>
+              <Lenkemerke lenke={lenker[tilbud.id]} />
               <Avviksmerke tilbud={tilbud} etterkalkyle={etterkalkyler[tilbud.id]} />
             </button>
             <div className="flex items-center gap-4 shrink-0">
@@ -165,6 +177,13 @@ export default function HistorikkPage() {
       </div>
     </Section>
   )
+}
+
+/** Hva som har skjedd med lenken kunden fikk. */
+function Lenkemerke({ lenke }: { lenke?: LenkeInfo }) {
+  if (!lenke) return null
+  const status = lenkeStatus(lenke)
+  return <span className={`mt-2 mr-2 inline-block rounded-full px-3 py-1 text-sm font-bold ${TONE[status.tone]}`}>{status.tekst}</span>
 }
 
 /**

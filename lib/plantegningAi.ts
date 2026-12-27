@@ -11,7 +11,8 @@ export async function lesPlantegning(fil: Uint8Array, apiKey: string): Promise<P
   const res = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST',
     // Under rutens maxDuration, saa brukeren faar en melding og ikke et brudd.
-    signal: AbortSignal.timeout(55_000),
+    // Tre etasjer i én PDF tok 59 sekunder 2026-12-27.
+    signal: AbortSignal.timeout(170_000),
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
       model: MODELL,

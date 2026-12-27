@@ -9,11 +9,13 @@ export function betalingsplan(total: number): [number, number, number] {
   return [forste / 100, andre / 100, (ore - forste - andre) / 100]
 }
 
+const erVaatrom = (navn: string) => /(^|[^a-zæøå])(bad|baderom|wc|toalett|dusj|vask|vaskerom|våtrom)([^a-zæøå]|$)/i.test(navn)
+
 /**
  * Vilkårene under prisen, etter malerens eget tilbud. De ligger i den
  * redigerbare teksten, så alt kan endres før tilbudet sendes.
  */
-export function malerVilkaar(total: number, operasjonIder: string[], fristDager = 14): string {
+export function malerVilkaar(total: number, operasjonIder: string[], fristDager = 14, romnavn: string[] = []): string {
   const har = (id: string) => operasjonIder.includes(id)
   // Det som er priset, kan ikke samtidig stå som «ikke med».
   const ikkeMed = [
@@ -21,7 +23,8 @@ export function malerVilkaar(total: number, operasjonIder: string[], fristDager 
     !har('maler_dor') && 'dører',
     !har('maler_vindu') && 'vinduer',
     'gulv',
-    'våtrom',
+    // Er badet et av rommene i prisen, kan det ikke ogsaa staa som ikke med.
+    !romnavn.some(erVaatrom) && 'våtrom',
   ].filter(Boolean)
   const [forste, andre, siste] = betalingsplan(total)
 

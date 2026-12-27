@@ -5,6 +5,7 @@
 // de havner i skjemaet. Ren logikk her, ingen nettverk, saa det kan testes.
 
 import type { Rom } from '@/lib/mengde'
+import { formerIMeter, type Punkt, type TegnetRom } from '@/lib/plan3d'
 
 /** Vercel stopper foresporsler over 4,5 MB, saa vi sier fra foer det. */
 export const MAKS_FIL_BYTE = 4 * 1024 * 1024
@@ -26,6 +27,10 @@ export interface PlanRom {
   vinduer: number
   kilde: Kilde
   utgave: Utgave
+  /** Omrisset i meter, til 3D-visningen. Mangler naar det ikke lot seg lese. */
+  form?: Punkt[]
+  /** Sidetallet i filen. Rom paa samme side har riktig plassering mot hverandre. */
+  side: number
   /** Satt naar tallene paa tegningen ikke gaar opp. */
   varsel?: string
 }
@@ -55,6 +60,9 @@ For hvert innvendige rom på hver side:
 - vinduer: antall vinduer i rommet.
 - kilde: «maal» når lengde og bredde følger av trykte mål, «areal» når bare arealet er trykt, «anslag» når ingen av delene er trykt.
 - utgave: «eksisterende» for dagens plan, «ny» for planlagt eller ombygd plan, «ukjent» når det ikke står.
+- side: sidetallet i filen, 1 for den første. Et bilde er side 1.
+- hjorner: rommets omriss langs innsiden av veggene, i rekkefølge rundt rommet, 4 til 12 hjørner. x er tusendeler av sidens bredde fra venstre, y er tusendeler av sidens høyde fra toppen. Rom overlapper ikke. Tom liste hvis omrisset ikke er synlig.
+sider: én post per side, med sideforhold = sidens bredde delt på høyde.
 
 Er lengde og bredde ikke mulig å anslå, bruk null.
 Ta ikke med balkong, terrasse, platting, garasje, krypkjeller, sjakter eller fasader og snitt.
@@ -68,14 +76,14 @@ const tallEllerNull = { type: ['number', 'null'] }
 export const PLAN_SKJEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['rom', 'merknader'],
+  required: ['rom', 'sider', 'merknader'],
   properties: {
     rom: {
       type: 'array',
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['etasje', 'enhet', 'navn', 'lengde', 'bredde', 'arealM2', 'hoyde', 'dorer', 'vinduer', 'kilde', 'utgave'],
+        required: ['etasje', 'enhet', 'navn', 'lengde', 'bredde', 'arealM2', 'hoyde', 'dorer', 'vinduer', 'kilde', 'utgave', 'side', 'hjorner'],
         properties: {
           etasje: { type: 'string' },
           enhet: { type: 'string' },
@@ -88,7 +96,26 @@ export const PLAN_SKJEMA = {
           vinduer: { type: 'integer' },
           kilde: { type: 'string', enum: ['maal', 'areal', 'anslag'] },
           utgave: { type: 'string', enum: ['eksisterende', 'ny', 'ukjent'] },
+          side: { type: 'integer' },
+          hjorner: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['x', 'y'],
+              properties: { x: { type: 'integer' }, y: { type: 'integer' } },
+            },
+          },
         },
+      },
+    },
+    sider: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['side', 'sideforhold'],
+        properties: { side: { type: 'integer' }, sideforhold: { type: 'number' } },
       },
     },
     merknader: { type: 'array', items: { type: 'string' } },
@@ -104,13 +131,14 @@ const tekst = (v: unknown, maks: number) => (typeof v === 'string' ? v.trim().sl
 
 /** Gjor AI-svaret om til rom vi toer aa vise. Umulige tall gir utelatt rom og en merknad. */
 export function tolkRom(raa: unknown): PlanSvar {
-  const svar = (raa ?? {}) as { rom?: unknown; merknader?: unknown }
+  const svar = (raa ?? {}) as { rom?: unknown; sider?: unknown; merknader?: unknown }
   const poster = Array.isArray(svar.rom) ? svar.rom : []
   const merknader = (Array.isArray(svar.merknader) ? svar.merknader : [])
     .map((m) => tekst(m, 200))
     .filter(Boolean)
     .slice(0, 8)
   const rom: PlanRom[] = []
+  const tegnet: TegnetRom[] = []
 
   for (const post of poster) {
     if (!post || typeof post !== 'object') continue
@@ -149,6 +177,8 @@ export function tolkRom(raa: unknown): PlanSvar {
       merknader.push(`Tegningen har flere enn ${MAKS_ROM_PLAN} rom. Resten er ikke tatt med.`)
       break
     }
+    const side = Math.floor(mellom(r.side, 1, 500) ?? 1)
+    tegnet.push({ side, hjorner: r.hjorner, areal: areal ?? lengde * bredde })
     rom.push({
       etasje,
       enhet: tekst(r.enhet, 30),
@@ -160,9 +190,19 @@ export function tolkRom(raa: unknown): PlanSvar {
       vinduer: Math.floor(mellom(r.vinduer, 0, 50) ?? 0),
       kilde,
       utgave: r.utgave === 'ny' || r.utgave === 'eksisterende' ? r.utgave : 'ukjent',
+      side,
       varsel,
     })
   }
+
+  const sideforhold = new Map<number, number>()
+  for (const s of Array.isArray(svar.sider) ? svar.sider : []) {
+    const forhold = mellom(s?.sideforhold, 0.2, 5)
+    if (forhold !== null) sideforhold.set(Number(s.side), forhold)
+  }
+  formerIMeter(tegnet, sideforhold).forEach((form, i) => {
+    if (form) rom[i].form = form
+  })
   return { rom, merknader }
 }
 

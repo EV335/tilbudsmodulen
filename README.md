@@ -74,10 +74,13 @@ npm install
 npm run dev
 ```
 
-Uten `OPENAI_API_KEY` bruker kalkulatoren et lokalt estimat
-([lib/priser.ts](lib/priser.ts)) i stedet for et AI-kall — appen fungerer
-fullt ut uten nøkkelen. Lesing av plantegninger ([lib/plantegning.ts](lib/plantegning.ts))
+Pris, rom og vilkår regnes og skrives alltid av koden. Med `OPENAI_API_KEY`
+skriver AI-en bare innledningen i tilbudet ([lib/ai.ts](lib/ai.ts)); uten
+nøkkelen brukes en fast innledning. Lesing av plantegninger ([lib/plantegning.ts](lib/plantegning.ts))
 krever nøkkelen; `OPENAI_PLAN_MODELL` kan bytte modell.
+
+Kunden får tilbudet som lenke (`/tilbud/<token>`) med 3D av boligen, og kan
+spørre, be om endring, godta og angre ([lib/tilbudslenke.ts](lib/tilbudslenke.ts)).
 
 For lokal webhook-testing må Stripe CLI kjøre samtidig:
 

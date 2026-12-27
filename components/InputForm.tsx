@@ -36,6 +36,7 @@ import {
 import { tilTall, tilFeltTekst } from '@/lib/tall'
 import { formatTall } from '@/lib/format'
 import Plantegning from '@/components/Plantegning'
+import type { PlanFlate } from '@/lib/plan3d'
 import Card from '@/components/ui/Card'
 import Select from '@/components/ui/Select'
 import Input from '@/components/ui/Input'
@@ -54,6 +55,7 @@ interface RomSkjema {
   dorer: string
   vinduer: string
   fraPlan?: boolean
+  planId?: string
 }
 
 interface LinjeSkjema {
@@ -129,6 +131,8 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
   const [timepris, setTimepris] = useState('')
   const [margin, setMargin] = useState(tilFeltTekst(FAG.Maler.marginProsent))
   const [rom, setRom] = useState<RomSkjema[]>([nyttRom()])
+  /** Formene fra plantegningen, til 3D-visningen kunden faar. */
+  const [plan, setPlan] = useState<PlanFlate[]>([])
   const [linjer, setLinjer] = useState<LinjeSkjema[]>([nyLinje('Maler', satser)])
   const [beskrivelse, setBeskrivelse] = useState('')
   const [varighet, setVarighet] = useState('')
@@ -189,6 +193,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
           hoyde: tilTall(r.hoyde) ?? undefined,
           dorer: tilTall(r.dorer) ?? undefined,
           vinduer: tilTall(r.vinduer) ?? undefined,
+          planId: r.planId,
         })
       ),
     [rom]
@@ -282,7 +287,8 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
   }
 
   /** Rommene fra en plantegning legges etter de som alt er maalt. Tomme rader ryker. */
-  function leggTilRom(nye: Rom[]) {
+  function leggTilRom(nye: Rom[], nyPlan: PlanFlate[]) {
+    setPlan((forrige) => [...forrige, ...nyPlan])
     const felt = (n?: number) => (n ? tilFeltTekst(n) : '')
     setRom((forrige) => [
       ...forrige.filter((r) => r.navn || r.lengde || r.bredde || r.hoyde || r.dorer || r.vinduer),
@@ -294,6 +300,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
         dorer: felt(r.dorer),
         vinduer: felt(r.vinduer),
         fraPlan: true,
+        planId: r.planId,
       })),
     ])
   }
@@ -403,6 +410,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
       // hvilke rom som var med i tilbudet — og uenighet om DET er den dyreste
       // uenigheten man kan ha med en kunde.
       rom: visRom ? komplette(romVerdier) : undefined,
+      plan: visRom && plan.length > 0 ? plan : undefined,
       beskrivelse,
       varighet: varighet.trim() || undefined,
       kundenavn,

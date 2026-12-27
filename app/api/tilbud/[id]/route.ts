@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { hentTilbud, oppdaterTilbud, slettTilbud } from '@/lib/historikk'
+import { hentLenke } from '@/lib/tilbudslenkeBase'
 import { TilbudInput, TilbudResult, verifiserPris } from '@/lib/ai'
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
@@ -43,6 +44,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ error: prisfeil }, { status: 400 })
     }
 
+    if ((await hentLenke(session.user.id, params.id))?.godtattAt) {
+      return NextResponse.json({ error: 'Kunden har godtatt tilbudet. Lag et nytt tilbud hvis noe skal endres.' }, { status: 409 })
+    }
+
     const oppdatert = await oppdaterTilbud(session.user.id, params.id, body.input, body.resultat)
     if (!oppdatert) {
       return NextResponse.json({ error: 'Fant ikke tilbudet.' }, { status: 404 })
@@ -61,6 +66,10 @@ export async function DELETE(_req: Request, { params }: { params: { id: string }
   }
 
   try {
+    // Avtalen og kundens angrerett ligger bak lenken. Den skal ikke kunne slettes bort.
+    if ((await hentLenke(session.user.id, params.id))?.godtattAt) {
+      return NextResponse.json({ error: 'Kunden har godtatt tilbudet. Det kan ikke slettes.' }, { status: 409 })
+    }
     await slettTilbud(session.user.id, params.id)
     return NextResponse.json({ ok: true })
   } catch (err) {

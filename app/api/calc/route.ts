@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { genererTilbud, TilbudInput } from '@/lib/ai'
 import { hentOperasjon, TilbudLinjeInput } from '@/lib/priser'
 import type { Rom } from '@/lib/mengde'
+import { lesPlan } from '@/lib/plan3d'
 import { lesTall } from '@/lib/tall'
 import { supabase } from '@/lib/supabase'
 
@@ -43,6 +44,7 @@ function lesRom(raa: unknown): Rom[] | undefined {
       hoyde: positivt(r.hoyde, MAKS_HOYDE) ?? undefined,
       dorer: positivt(r.dorer, MAKS_APNINGER) ?? undefined,
       vinduer: positivt(r.vinduer, MAKS_APNINGER) ?? undefined,
+      planId: typeof r.planId === 'string' ? r.planId.slice(0, 40) : undefined,
     })
   }
 
@@ -137,6 +139,7 @@ export async function POST(req: NextRequest) {
       kundenavn: body.kundenavn ? String(body.kundenavn) : '',
       kundeadresse: body.kundeadresse ? String(body.kundeadresse).trim().slice(0, 120) : undefined,
       rom: lesRom(body.rom),
+      plan: lesPlan(body.plan),
     }
 
     // Samme kilde som fakturaen: satsen hentes fra firmaet, aldri fra klienten.
