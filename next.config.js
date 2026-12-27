@@ -2,7 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
   // Appen bruker ikke next/image. Dette stenger /_next/image, som har kjente
-  // sikkerhetshull vi ellers bare blir kvitt med Next 15.
+  // hatt flere alvorlige sikkerhetshull.
   images: { unoptimized: true },
   // `next build` og `next dev` skriver som standard til samme .next-katalog.
   // Kjører man et produksjonsbygg mens dev-serveren står på, blir katalogen

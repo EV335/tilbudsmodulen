@@ -4,14 +4,15 @@ import { authOptions } from '@/lib/auth'
 import { hentFaktura, kansellerFaktura, markerFakturaBetaltMedBank, stengApneBetalinger } from '@/lib/payments'
 import { betaltTidspunkt } from '@/lib/fakturagrunnlag'
 
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   try {
-    const faktura = await hentFaktura(session.user.id, params.id)
+    const faktura = await hentFaktura(session.user.id, id)
     if (!faktura) {
       return NextResponse.json({ error: 'Fant ikke faktura.' }, { status: 404 })
     }
@@ -25,7 +26,8 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
 // To endringer er tillatt: kansellere, og registrere at kunden betalte til kontoen. Beløp og kunde skal ikke
 // kunne endres etter at fakturaen er opprettet — da er den allerede sendt eller
 // har et betalingsforsøk knyttet til seg.
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -39,7 +41,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       if (!tid) {
         return NextResponse.json({ error: 'Velg datoen pengene kom inn. Den kan ikke være i fremtiden.' }, { status: 400 })
       }
-      const betalt = await markerFakturaBetaltMedBank(session.user.id, params.id, tid)
+      const betalt = await markerFakturaBetaltMedBank(session.user.id, id, tid)
       if (!betalt) {
         return NextResponse.json(
           { error: 'Fakturaen er allerede betalt eller kansellert. Last siden på nytt.' },
@@ -54,7 +56,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ error: 'Ugyldig status.' }, { status: 400 })
     }
 
-    const faktura = await hentFaktura(session.user.id, params.id)
+    const faktura = await hentFaktura(session.user.id, id)
     if (!faktura) {
       return NextResponse.json({ error: 'Fant ikke faktura.' }, { status: 404 })
     }
@@ -65,7 +67,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       )
     }
 
-    const kansellert = await kansellerFaktura(session.user.id, params.id)
+    const kansellert = await kansellerFaktura(session.user.id, id)
     if (!kansellert) {
       return NextResponse.json({ error: 'Klarte ikke å kansellere faktura.' }, { status: 409 })
     }

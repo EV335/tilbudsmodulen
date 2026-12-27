@@ -25,14 +25,15 @@ export const fetchCache = 'force-no-store'
 export const revalidate = 0
 export const maxDuration = 60
 
-type Ctx = { params: { token: string } }
+type Ctx = { params: Promise<{ token: string }> }
 const feil = (error: string, status: number) => NextResponse.json({ error }, { status })
 const tekst = (v: unknown, maks: number) => (typeof v === 'string' ? v.trim().slice(0, maks) : '')
 const enLinje = (v: unknown, maks: number) => tekst(v, maks).replace(/\s+/g, ' ')
 
 export async function GET(_req: NextRequest, { params }: Ctx) {
+  const { token } = await params
   try {
-    const rad = await hentVedToken(params.token)
+    const rad = await hentVedToken(token)
     return rad ? NextResponse.json(tilOffentlig(rad)) : feil('Fant ikke tilbudet.', 404)
   } catch (err) {
     console.error('Feil i GET offentlig tilbud:', err)
@@ -41,8 +42,9 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
 }
 
 export async function POST(req: NextRequest, { params }: Ctx) {
+  const { token } = await params
   try {
-    const rad = await hentVedToken(params.token)
+    const rad = await hentVedToken(token)
     if (!rad) return feil('Fant ikke tilbudet.', 404)
     const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>
     switch (body.handling) {

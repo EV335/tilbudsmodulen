@@ -9,14 +9,15 @@ import { kortbetalingAktiv } from '@/lib/kortbetaling'
 // Genererer PDF-en på nytt (fanger opp evt. endringer i firmaoppsett siden
 // sist) og sender den til kunden igjen. Fungerer for alle fakturastatuser —
 // nyttig for både "jeg mistet e-posten" og "fikk aldri PDF-en generert".
-export async function POST(_req: Request, { params }: { params: { id: string } }) {
+export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   try {
-    const faktura = await hentFaktura(session.user.id, params.id)
+    const faktura = await hentFaktura(session.user.id, id)
     if (!faktura) {
       return NextResponse.json({ error: 'Fant ikke faktura.' }, { status: 404 })
     }
