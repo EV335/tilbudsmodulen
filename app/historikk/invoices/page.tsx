@@ -7,6 +7,7 @@ import type { Faktura, FakturaStatus } from '@/lib/payments'
 import { fakturaBelop } from '@/lib/mva'
 import { FAKTURA_STATUS_LABEL, FAKTURA_STATUS_FARGE, FAKTURA_STATUS_OPTIONS } from '@/lib/fakturaStatus'
 import { formatKr, formatDato } from '@/lib/format'
+import { feiltekst, hent } from '@/lib/hent'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
 import Select from '@/components/ui/Select'
@@ -24,16 +25,12 @@ export default function FakturaOversiktPage() {
     let aktiv = true
     setFeil(null)
     const url = filter ? `/api/invoices?status=${filter}` : '/api/invoices'
-    fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error('Henting feilet')
-        return res.json()
-      })
+    hent<Faktura[]>(url, 'Klarte ikke å hente fakturaene.')
       .then((data) => {
         if (aktiv) setFakturaer(data)
       })
-      .catch(() => {
-        if (aktiv) setFeil('Klarte ikke å hente fakturaer.')
+      .catch((err) => {
+        if (aktiv) setFeil(feiltekst(err))
       })
     return () => {
       aktiv = false
@@ -83,7 +80,7 @@ export default function FakturaOversiktPage() {
 
       {fakturaer && fakturaer.length === 0 && (
         <Card padding="md">
-          <p className="text-black/60">Ingen fakturaer funnet. Opprett en faktura fra et lagret tilbud i historikken.</p>
+          <p className="text-black/60">Ingen fakturaer funnet. Opprett en faktura fra et tilbud under «Mine tilbud».</p>
         </Card>
       )}
 

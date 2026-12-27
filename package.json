@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
     "test:pris": "npx --yes tsx scripts/pristest.ts",
     "oppsett": "npx --yes tsx scripts/oppsett.ts",
     "nyttprosjekt": "npx --yes tsx scripts/nyttprosjekt.ts"

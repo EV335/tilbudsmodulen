@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = (await req.json()) as Partial<TilbudInput>
+    const body = ((await req.json().catch(() => null)) ?? {}) as Partial<TilbudInput>
 
     const jobbType = String(body.jobbType ?? '')
     const timepris = Number(body.timepris)
@@ -134,9 +134,9 @@ export async function POST(req: NextRequest) {
       timepris,
       linjer,
       marginProsent,
-      beskrivelse: body.beskrivelse ? String(body.beskrivelse) : '',
+      beskrivelse: body.beskrivelse ? String(body.beskrivelse).slice(0, 5000) : '',
       varighet: body.varighet ? String(body.varighet).trim().slice(0, 60) : undefined,
-      kundenavn: body.kundenavn ? String(body.kundenavn) : '',
+      kundenavn: body.kundenavn ? String(body.kundenavn).trim().slice(0, 120) : '',
       kundeadresse: body.kundeadresse ? String(body.kundeadresse).trim().slice(0, 120) : undefined,
       rom: lesRom(body.rom),
       plan: lesPlan(body.plan),

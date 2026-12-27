@@ -1,4 +1,5 @@
 import { formatKr } from '@/lib/format'
+import { erVaatrom } from '@/lib/mengde'
 
 // Betalingsplanen maleren selv brukte i tilbudet sitt fra oktober 2026.
 // Siste del er resten, så delene alltid summerer seg til totalen på øret.
@@ -8,8 +9,6 @@ export function betalingsplan(total: number): [number, number, number] {
   const andre = Math.round(ore * 0.4)
   return [forste / 100, andre / 100, (ore - forste - andre) / 100]
 }
-
-const erVaatrom = (navn: string) => /(^|[^a-zæøå])(bad|baderom|wc|toalett|dusj|vask|vaskerom|våtrom)([^a-zæøå]|$)/i.test(navn)
 
 /**
  * Vilkårene under prisen, etter malerens eget tilbud. De ligger i den

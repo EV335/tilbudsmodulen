@@ -245,10 +245,10 @@ export function sjekkSamsvar(gulvM2: number | null, takM2: number | null): strin
  * Rom uten navn nummereres, slik at fire rader ikke blir fire like linjer.
  */
 export function romTekst(rom: Rom[]): string | null {
-  const komplette = rom.filter((r) => tall(r.lengde) !== null && tall(r.bredde) !== null)
-  if (komplette.length === 0) return null
+  const maalte = komplette(rom)
+  if (maalte.length === 0) return null
 
-  return komplette
+  return maalte
     .map((r, i) => {
       const navn = r.navn?.trim() || `Rom ${i + 1}`
       const hoyde = tall(r.hoyde)
@@ -284,6 +284,11 @@ export function romLinjer(rom: Rom[]): string[] | null {
  */
 export function komplette(rom: Rom[]): Rom[] {
   return rom.filter((r) => tall(r.lengde) !== null && tall(r.bredde) !== null)
+}
+
+/** Bad, vaskerom og lignende. Styrer både forbeholdet i tilbudet og flisene i 3D. */
+export function erVaatrom(navn: string): boolean {
+  return /(^|[^a-zæøå])((bad|wc|toalett|dusj|vask)(e?(rom|kjeller))?|våtrom)([^a-zæøå]|$)/i.test(navn)
 }
 
 // ---------------------------------------------------------------------------

@@ -17,13 +17,18 @@ export const revalidate = 0
 // Brukes av /betal/[token] slik at en sluttkunde uten konto kan se og
 // betale egen faktura.
 export async function GET(_req: NextRequest, { params }: { params: { token: string } }) {
-  const faktura = await hentFakturaByPublicToken(params.token)
-  if (!faktura) {
-    return NextResponse.json({ error: 'Fant ikke faktura.' }, { status: 404 })
+  try {
+    const faktura = await hentFakturaByPublicToken(params.token)
+    if (!faktura) {
+      return NextResponse.json({ error: 'Fant ikke faktura.' }, { status: 404 })
+    }
+
+    const firma = await hentFirmaForBruker(faktura.user_id)
+
+    // Whitelistet DTO — aldri hele raden. Se tilOffentligFaktura().
+    return NextResponse.json(tilOffentligFaktura(faktura, firma?.firmanavn ?? null))
+  } catch (err) {
+    console.error('Feil i GET offentlig faktura:', err)
+    return NextResponse.json({ error: 'Klarte ikke å hente fakturaen.' }, { status: 500 })
   }
-
-  const firma = await hentFirmaForBruker(faktura.user_id)
-
-  // Whitelistet DTO — aldri hele raden. Se tilOffentligFaktura().
-  return NextResponse.json(tilOffentligFaktura(faktura, firma?.firmanavn ?? null))
 }

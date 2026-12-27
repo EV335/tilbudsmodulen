@@ -6,7 +6,8 @@ import { leggTilbudIOkt } from '@/lib/tilbudsokt'
 import { useSession } from 'next-auth/react'
 import InputForm from '@/components/InputForm'
 import { useFirma } from '@/components/FirmaProvider'
-import { TilbudInput } from '@/lib/ai'
+import type { TilbudInput, TilbudResult } from '@/lib/ai'
+import { feiltekst, hent, sendJson } from '@/lib/hent'
 import type { Prissatser } from '@/lib/priser'
 import Section from '@/components/ui/Section'
 import Button from '@/components/ui/Button'
@@ -25,12 +26,8 @@ export default function CalcPage() {
   // faar kunden en pris haandverkeren tror bygger paa hans egne tall.
   useEffect(() => {
     if (status !== 'authenticated') return
-    fetch('/api/priser')
-      .then((res) => {
-        if (!res.ok) throw new Error('Henting av satser feilet')
-        return res.json()
-      })
-      .then((data) => setSatser(data ?? {}))
+    hent<Prissatser>('/api/priser', '')
+      .then(setSatser)
       .catch(() => {
         setSatser({})
         setSatserFeilet(true)
@@ -42,22 +39,11 @@ export default function CalcPage() {
     setError(null)
 
     try {
-      const res = await fetch('/api/calc', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      })
-
-      const data = await res.json()
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Klarte ikke å beregne tilbud.')
-      }
-
-      leggTilbudIOkt({ input, resultat: data })
+      const resultat = await sendJson<TilbudResult>('/api/calc', 'POST', input, 'Klarte ikke å beregne tilbudet. Prøv igjen.')
+      leggTilbudIOkt({ input, resultat })
       router.push('/result')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Noe gikk galt. Prøv igjen.')
+      setError(feiltekst(err))
       setLoading(false)
     }
   }

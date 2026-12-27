@@ -25,7 +25,7 @@ interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
 
 export default function Select({ label, id, options, grupper, className = '', ...rest }: SelectProps) {
   const klasser = [
-    'w-full text-lg px-4 py-3 border-2 border-black/10 rounded-md bg-white',
+    'w-full text-lg px-4 py-3 border-2 border-black/10 rounded-md bg-white text-dark',
     className,
   ]
     .filter(Boolean)

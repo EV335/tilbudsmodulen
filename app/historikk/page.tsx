@@ -9,6 +9,7 @@ import { avvikProsent, sumEstimerteTimer, type Etterkalkyle } from '@/lib/etterk
 import { formatKr, formatDatoTid } from '@/lib/format'
 import { omfangTekst } from '@/lib/priser'
 import { leggTilbudIOkt } from '@/lib/tilbudsokt'
+import { feiltekst, hent } from '@/lib/hent'
 import { lenkeStatus, type LenkeInfo } from '@/lib/tilbudslenke'
 import { TONE } from '@/components/DelTilbud'
 import Section from '@/components/ui/Section'
@@ -31,17 +32,13 @@ export default function HistorikkPage() {
 
   async function hentListe() {
     // Som etterkalkylen: et tillegg som ikke skal velte lista.
-    fetch('/api/tilbud/lenker')
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rader: LenkeInfo[]) => setLenker(Object.fromEntries(rader.map((l) => [l.tilbudId, l]))))
+    hent<LenkeInfo[]>('/api/tilbud/lenker', '')
+      .then((rader) => setLenker(Object.fromEntries(rader.map((l) => [l.tilbudId, l]))))
       .catch(() => {})
     try {
-      const res = await fetch('/api/tilbud')
-      if (!res.ok) throw new Error('Henting feilet')
-      const data = await res.json()
-      setListe(data)
-    } catch {
-      setFeil('Klarte ikke å hente historikk.')
+      setListe(await hent<LagretTilbud[]>('/api/tilbud', 'Klarte ikke å hente tilbudene.'))
+    } catch (err) {
+      setFeil(feiltekst(err))
       return
     }
 
@@ -49,9 +46,7 @@ export default function HistorikkPage() {
     // er et tillegg. Er migrasjonen ikke kjørt ennå, skal historikken fortsatt
     // vises — bare uten avviksmerkene.
     try {
-      const res = await fetch('/api/etterkalkyle')
-      if (!res.ok) return
-      const rader: Etterkalkyle[] = await res.json()
+      const rader = await hent<Etterkalkyle[]>('/api/etterkalkyle', '')
       setEtterkalkyler(Object.fromEntries(rader.map((r) => [r.tilbudId, r])))
     } catch {
       /* uten merker er lista fortsatt brukbar */
@@ -69,19 +64,15 @@ export default function HistorikkPage() {
 
     setFeil(null)
     try {
-      const res = await fetch(`/api/tilbud/${id}`, { method: 'DELETE' })
-      if (!res.ok) {
-        setFeil((await res.json().catch(() => null))?.error ?? 'Klarte ikke å slette tilbudet. Prøv igjen.')
-        return
-      }
+      await hent(`/api/tilbud/${id}`, 'Klarte ikke å slette tilbudet. Prøv igjen.', { method: 'DELETE' })
       setListe((prev) => prev?.filter((t) => t.id !== id) ?? null)
       setEtterkalkyler((prev) => {
         const ny = { ...prev }
         delete ny[id]
         return ny
       })
-    } catch {
-      setFeil('Klarte ikke å slette tilbudet. Prøv igjen.')
+    } catch (err) {
+      setFeil(feiltekst(err))
     }
   }
 
@@ -97,7 +88,7 @@ export default function HistorikkPage() {
     return (
       <Section spacing="none" className="py-16 text-center">
         <h1 className="text-2xl font-black mb-4">Du må logge inn</h1>
-        <p className="text-white/70 mb-8">Historikk krever innlogging.</p>
+        <p className="text-white/70 mb-8">Du må logge inn for å se tilbudene dine.</p>
         <Button href="/logg-inn" size="md">
           Logg inn
         </Button>
@@ -109,8 +100,8 @@ export default function HistorikkPage() {
     <Section size="lg">
       <div className="flex items-start justify-between mb-8 flex-wrap gap-4">
         <div>
-          <h1 className="text-3xl md:text-4xl font-black mb-2">Historikk</h1>
-          <p className="text-white/70">Tidligere lagrede tilbud.</p>
+          <h1 className="text-3xl md:text-4xl font-black mb-2">Mine tilbud</h1>
+          <p className="text-white/70">Tilbud du har lagret eller sendt.</p>
         </div>
         <Link href="/historikk/invoices" className="text-white/60 hover:text-white text-sm font-medium self-center">
           Se fakturaer →

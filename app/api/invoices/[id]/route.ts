@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
-import { hentFaktura, kansellerFaktura, markerFakturaBetaltMedBank } from '@/lib/payments'
+import { hentFaktura, kansellerFaktura, markerFakturaBetaltMedBank, stengApneBetalinger } from '@/lib/payments'
 import { betaltTidspunkt } from '@/lib/fakturagrunnlag'
 
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
@@ -46,6 +46,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
           { status: 409 }
         )
       }
+      await stengApneBetalinger(betalt)
       return NextResponse.json(betalt)
     }
 
@@ -68,6 +69,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (!kansellert) {
       return NextResponse.json({ error: 'Klarte ikke å kansellere faktura.' }, { status: 409 })
     }
+    await stengApneBetalinger(kansellert)
     return NextResponse.json(kansellert)
   } catch (err) {
     console.error('Feil i PATCH /api/invoices/[id]:', err)

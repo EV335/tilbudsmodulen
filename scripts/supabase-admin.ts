@@ -76,7 +76,7 @@ export async function api<T = unknown>(
   return { ok: false, feil: melding }
 }
 
-export function kjorSql(ref: string, sql: string, token: string): Promise<Svar<unknown>> {
+function kjorSql(ref: string, sql: string, token: string): Promise<Svar<unknown>> {
   return api(`/projects/${ref}/database/query`, token, { metode: 'POST', kropp: { query: sql } })
 }
 

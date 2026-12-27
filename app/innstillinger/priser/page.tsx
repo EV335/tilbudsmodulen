@@ -13,11 +13,11 @@ import {
 } from '@/lib/etterkalkyle'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
-import Input from '@/components/ui/Input'
 import TallInput from '@/components/ui/TallInput'
 import Button from '@/components/ui/Button'
 import { formatKr } from '@/lib/format'
 import { tilTall, tilFeltTekst } from '@/lib/tall'
+import { feiltekst, hent, sendJson } from '@/lib/hent'
 
 // Timeprisen brukes bare til å vise hva satsen betyr i kroner per enhet, slik at
 // håndverkeren kan sammenligne med markedsbåndet mens han justerer.
@@ -25,30 +25,28 @@ const VIS_TIMEPRIS = 750
 
 export default function PriserPage() {
   const { status } = useSession()
-  const [satser, setSatser] = useState<Prissatser>({})
+  // null til de er hentet. Uten egne satser på plass viste siden standardene som
+  // om de var brukerens, og en lagring skrev over tallene som ikke var hentet.
+  const [satser, setSatser] = useState<Prissatser | null>(null)
   const [etterkalkyler, setEtterkalkyler] = useState<Etterkalkyle[]>([])
   const [lagrer, setLagrer] = useState<string | null>(null)
   const [feil, setFeil] = useState<string | null>(null)
-  const [laster, setLaster] = useState(true)
 
   useEffect(() => {
     if (status !== 'authenticated') return
-    fetch('/api/priser')
-      .then((res) => (res.ok ? res.json() : {}))
-      .then((data) => setSatser(data ?? {}))
-      .catch(() => setFeil('Klarte ikke å hente satsene dine.'))
-      .finally(() => setLaster(false))
+    hent<Prissatser>('/api/priser', 'Klarte ikke å hente satsene dine. Last siden på nytt.')
+      .then(setSatser)
+      .catch((err) => setFeil(feiltekst(err)))
 
     // Egen henting: feiler den, skal satsene fortsatt kunne redigeres. Uten
     // registrerte timer er dette bare en tom liste, og siden ser ut som før.
-    fetch('/api/etterkalkyle')
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => setEtterkalkyler(data ?? []))
-      .catch(() => setEtterkalkyler([]))
+    hent<Etterkalkyle[]>('/api/etterkalkyle', '')
+      .then(setEtterkalkyler)
+      .catch(() => {})
   }, [status])
 
   // Regnes av de samme funksjonene som serveren og testene bruker.
-  const erfaringer = samleErfaring(etterkalkyler, satser)
+  const erfaringer = samleErfaring(etterkalkyler, satser ?? {})
   const erfaringPerOperasjon = new Map(erfaringer.map((e) => [e.operasjonId, e]))
   const antallForslag = erfaringer.filter((e) => harForslag(e) || harMaterialforslag(e)).length
 
@@ -56,15 +54,7 @@ export default function PriserPage() {
     setLagrer(operasjonId)
     setFeil(null)
     try {
-      const res = await fetch('/api/priser', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operasjonId, timerPerEnhet, materialPerEnhet }),
-      })
-      if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.error || 'Lagring feilet.')
-      }
+      await sendJson('/api/priser', 'PUT', { operasjonId, timerPerEnhet, materialPerEnhet }, 'Klarte ikke å lagre satsen.')
       setSatser((forrige) => {
         const ny = { ...forrige }
         if (timerPerEnhet === null && materialPerEnhet === null) {
@@ -78,7 +68,7 @@ export default function PriserPage() {
         return ny
       })
     } catch (err) {
-      setFeil(err instanceof Error ? err.message : 'Noe gikk galt.')
+      setFeil(feiltekst(err))
     } finally {
       setLagrer(null)
     }
@@ -126,8 +116,8 @@ export default function PriserPage() {
         </div>
       )}
 
-      {laster ? (
-        <p className="text-white/50">Laster satser...</p>
+      {!satser ? (
+        !feil && <p className="text-white/50">Laster satser...</p>
       ) : (
         <div className="space-y-8">
           {FAGNAVN.map((fagNavn) => (
@@ -176,7 +166,8 @@ function OperasjonRad({
   // Et tomt felt betyr «bruk standarden», ikke null timer. Uten dette ga
   // Number('') = 0: tømte du feltet og lagret, fikk operasjonen satsen 0 —
   // altså null arbeid i alle framtidige tilbud, uten at noe så galt ut.
-  const tallEllerNull = tilTall
+  // Tekst vi ikke forstår er noe annet, og skal ikke bli «standard» i det stille.
+  const uforstatt = [timer, material].some((t) => t.trim() !== '' && (tilTall(t) ?? -1) < 0)
 
   // Viser hva satsen faktisk gir per enhet, med samme funksjon som kalkulatoren.
   // Samme tolkning som ved lagring, slik at forhåndsvisningen viser det som
@@ -186,8 +177,8 @@ function OperasjonRad({
     {
       operasjonId: op.id,
       antall: 10,
-      timerPerEnhet: tallEllerNull(timer) ?? op.timerPerEnhet,
-      materialPerEnhet: tallEllerNull(material) ?? op.materialPerEnhet,
+      timerPerEnhet: tilTall(timer) ?? op.timerPerEnhet,
+      materialPerEnhet: tilTall(material) ?? op.materialPerEnhet,
     },
     VIS_TIMEPRIS,
     FAG[fagNavn].marginProsent
@@ -242,16 +233,18 @@ function OperasjonRad({
       {erfaring && (
         <Erfaringsboks
           erfaring={erfaring}
+          // Forslaget lagrer begge feltene, så det andre må være et tall.
+          sperret={lagrer || uforstatt}
           onBruk={(nyTimersats) => {
             // Feltet må settes i tillegg til lagringen: verdien i inputen er
             // lokal state satt ved montering, og ville ellers stått igjen med
             // den gamle satsen mens databasen hadde den nye.
             setTimer(tilFeltTekst(nyTimersats))
-            onLagre(op.id, nyTimersats, tallEllerNull(material))
+            onLagre(op.id, nyTimersats, tilTall(material))
           }}
           onBrukMaterial={(nyMaterialsats) => {
             setMaterial(tilFeltTekst(nyMaterialsats))
-            onLagre(op.id, tallEllerNull(timer), nyMaterialsats)
+            onLagre(op.id, tilTall(timer), nyMaterialsats)
           }}
         />
       )}
@@ -262,12 +255,14 @@ function OperasjonRad({
         </p>
       )}
 
+      {uforstatt && <p className="mt-3 text-sm font-medium text-red-700">Skriv et tall, for eksempel 0,5. Tomt felt gir standarden.</p>}
+
       <div className="flex items-center gap-4 mt-4">
         <Button
           type="button"
           size="md"
-          disabled={!endret || lagrer}
-          onClick={() => onLagre(op.id, tallEllerNull(timer), tallEllerNull(material))}
+          disabled={!endret || lagrer || uforstatt}
+          onClick={() => onLagre(op.id, tilTall(timer), tilTall(material))}
         >
           {lagrer ? 'Lagrer...' : 'Lagre'}
         </Button>
@@ -282,7 +277,7 @@ function OperasjonRad({
               onLagre(op.id, null, null)
             }}
           >
-            Tilbake til standard ({op.timerPerEnhet} t / {op.materialPerEnhet} kr)
+            Tilbake til standard ({tilFeltTekst(op.timerPerEnhet)} t / {tilFeltTekst(op.materialPerEnhet)} kr)
           </Button>
         )}
       </div>
@@ -299,10 +294,12 @@ function OperasjonRad({
  */
 function Erfaringsboks({
   erfaring,
+  sperret,
   onBruk,
   onBrukMaterial,
 }: {
   erfaring: Erfaring
+  sperret: boolean
   onBruk: (timer: number) => void
   onBrukMaterial: (kr: number) => void
 }) {
@@ -346,6 +343,7 @@ function Erfaringsboks({
               type="button"
               size="md"
               variant="gold"
+              disabled={sperret}
               onClick={() => onBruk(erfaring.observertTimerPerEnhet)}
             >
               Bruk {erfaring.observertTimerPerEnhet.toLocaleString('nb-NO')}
@@ -376,6 +374,7 @@ function Erfaringsboks({
               type="button"
               size="md"
               variant="gold"
+              disabled={sperret}
               onClick={() => onBrukMaterial(erfaring.material!.observertPerEnhet)}
             >
               Bruk {erfaring.material.observertPerEnhet.toLocaleString('nb-NO')} kr

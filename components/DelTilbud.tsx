@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { lenkeStatus, visDato, type Kundetype, type LenkeInfo } from '@/lib/tilbudslenke'
 import { formatDatoTid, formatKr } from '@/lib/format'
+import { feiltekst, hent, sendJson } from '@/lib/hent'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
 
@@ -37,8 +38,7 @@ export default function DelTilbud({ tilbudId, lagre, endret, onGodtatt }: Props)
 
   useEffect(() => {
     if (!tilbudId) return
-    fetch(`/api/tilbud/${tilbudId}/lenke`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
+    hent<LenkeInfo | null>(`/api/tilbud/${tilbudId}/lenke`, '')
       .then(motta)
       .catch(() => setFeil('Klarte ikke å hente status på lenken. Last siden på nytt.'))
     // Hentes ved aapning. Etter deling kommer svaret fra selve delingen.
@@ -51,16 +51,9 @@ export default function DelTilbud({ tilbudId, lagre, endret, onGodtatt }: Props)
     setKopiert(false)
     try {
       const id = method === 'POST' ? await lagre() : lenke!.tilbudId
-      const res = await fetch(`/api/tilbud/${id}/lenke`, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        ...(method === 'POST' ? { body: JSON.stringify({ kundetype }) } : {}),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-      motta(data)
+      motta(await sendJson<LenkeInfo>(`/api/tilbud/${id}/lenke`, method, { kundetype }, 'Noe gikk galt. Prøv igjen.'))
     } catch (e) {
-      setFeil(e instanceof Error ? e.message : 'Noe gikk galt. Prøv igjen.')
+      setFeil(feiltekst(e))
     }
     setJobber(false)
   }

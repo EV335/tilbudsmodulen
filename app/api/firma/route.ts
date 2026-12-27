@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { supabase } from '@/lib/supabase'
 import { FAGNAVN } from '@/lib/priser'
+import { lesEpost } from '@/lib/epost'
 
 /**
  * Leser et valgfritt tall og holder det innenfor (min, maks), begge eksklusive.
@@ -60,8 +61,16 @@ export async function POST(req: NextRequest) {
       standardFag?: string | null
     }
 
-    if (!body.firmanavn) {
+    const rent = (verdi: unknown) => String(verdi ?? '').trim().slice(0, 200) || null
+
+    const firmanavn = rent(body.firmanavn)
+    if (!firmanavn) {
       return NextResponse.json({ error: 'Firmanavn er påkrevd.' }, { status: 400 })
+    }
+    // Hit går svar fra kunder, og beskjeden når en kunde godtar et tilbud.
+    const epost = lesEpost(body.epost)
+    if (epost === 'ugyldig') {
+      return NextResponse.json({ error: 'E-postadressen ser ikke riktig ut.' }, { status: 400 })
     }
 
     let logoUrl: string | undefined
@@ -116,7 +125,9 @@ export async function POST(req: NextRequest) {
       }
 
       const { data: publicUrlData } = supabase.storage.from('logos').getPublicUrl(filsti)
-      logoUrl = publicUrlData.publicUrl
+      // Adressen er den samme for hver opplasting, så uten et nytt ledd viser
+      // nettleseren den gamle logoen.
+      logoUrl = `${publicUrlData.publicUrl}?v=${Date.now()}`
     }
 
     const { data, error } = await supabase
@@ -124,12 +135,12 @@ export async function POST(req: NextRequest) {
       .upsert(
         {
           user_id: session.user.id,
-          firmanavn: body.firmanavn,
-          orgnr: body.orgnr || null,
-          adresse: body.adresse || null,
-          telefon: body.telefon?.trim() || null,
-          epost: body.epost?.trim() || null,
-          bankkonto: body.bankkonto || null,
+          firmanavn,
+          orgnr: rent(body.orgnr),
+          adresse: rent(body.adresse),
+          telefon: rent(body.telefon),
+          epost,
+          bankkonto: rent(body.bankkonto),
           // Klampes ogsa her. Klienten vokter 1-365, men den vakten er borte i
           // det noen kaller API-et direkte — og 0 dagers frist er ingen frist.
           betalingsbetingelser_dager: Math.min(

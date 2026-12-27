@@ -21,7 +21,7 @@ import { formatTall } from '@/lib/format'
 
 export type Enhet = 'm2_vegg' | 'm2_tak' | 'm2_gulv' | 'm2_flate' | 'punkt' | 'stk' | 'lopemeter' | 'time'
 
-export const ENHETSTEKST: Record<Enhet, string> = {
+const ENHETSTEKST: Record<Enhet, string> = {
   m2_vegg: 'm² veggflate',
   m2_tak: 'm² takflate',
   m2_gulv: 'm² gulv',

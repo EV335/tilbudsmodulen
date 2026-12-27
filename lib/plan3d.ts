@@ -19,7 +19,7 @@ export interface PlanFlate {
   hoyde?: number
 }
 
-export const MAKS_FLATER = 200
+const MAKS_FLATER = 200
 const MAKS_HJORNER = 16
 const MAKS_M = 200
 
@@ -107,7 +107,7 @@ function krysser(a: Punkt, b: Punkt, c: Punkt, d: Punkt): boolean {
 }
 
 /** Et omriss som krysser seg selv kan ikke bli et gulv. */
-export function gyldigForm(p: Punkt[]): boolean {
+function gyldigForm(p: Punkt[]): boolean {
   if (p.length < 3 || p.length > MAKS_HJORNER || !(polygonAreal(p) > 0)) return false
   for (let i = 0; i < p.length; i++) {
     for (let j = i + 1; j < p.length; j++) {

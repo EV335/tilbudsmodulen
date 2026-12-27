@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { TilbudInput, TilbudResult } from '@/lib/ai'
 import { formatKr, formatTall } from '@/lib/format'
@@ -8,6 +8,7 @@ import { omfangTekst } from '@/lib/priser'
 import { visPlan } from '@/lib/plan3d'
 import { lastNedTilbudPdf } from '@/lib/lastNedPdf'
 import { leggTilbudIOkt } from '@/lib/tilbudsokt'
+import { feiltekst, sendJson } from '@/lib/hent'
 import { useFirma } from '@/components/FirmaProvider'
 import Boligvisning from '@/components/Boligvisning'
 import DelTilbud from '@/components/DelTilbud'
@@ -24,24 +25,33 @@ interface ResultCardProps {
 export default function ResultCard({ resultat, input, tilbudId }: ResultCardProps) {
   const firma = useFirma()
   const [tilbudstekst, setTilbudstekst] = useState(resultat.tilbudstekst)
-  const [lagretStatus, setLagretStatus] = useState<'idle' | 'lagrer' | 'lagret' | 'feil'>('idle')
+  const [lagretStatus, setLagretStatus] = useState<'idle' | 'lagrer' | 'lagret'>('idle')
+  const [lagrefeil, setLagrefeil] = useState<string | null>(null)
   const [aktivId, setAktivId] = useState<string | undefined>(tilbudId)
   const [endret, setEndret] = useState(false)
   const [laast, setLaast] = useState(false)
   const etasjer = useMemo(() => visPlan(input.plan, input.rom), [input])
   const [pdfStatus, setPdfStatus] = useState<'idle' | 'lager' | 'feil'>('idle')
 
-  async function lagre(): Promise<string> {
+  // «Lagre» og «Lag lenke» kan trykkes rett etter hverandre. Uten dette ble det
+  // to tilbud i lista.
+  const paagaar = useRef<Promise<string> | null>(null)
+  function lagre(): Promise<string> {
+    paagaar.current ??= lagreNaa().finally(() => (paagaar.current = null))
+    return paagaar.current
+  }
+
+  async function lagreNaa(): Promise<string> {
     setLagretStatus('lagrer')
     try {
       const nytt = { ...resultat, tilbudstekst }
-      const res = await fetch(aktivId ? `/api/tilbud/${aktivId}` : '/api/tilbud', {
-        method: aktivId ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input, resultat: nytt }),
-      })
-      const lagret = await res.json()
-      if (!res.ok) throw new Error(lagret.error)
+      const lagret = await sendJson<{ id: string }>(
+        aktivId ? `/api/tilbud/${aktivId}` : '/api/tilbud',
+        aktivId ? 'PATCH' : 'POST',
+        { input, resultat: nytt },
+        'Kunne ikke lagre. Prøv igjen.'
+      )
+      setLagrefeil(null)
       setAktivId(lagret.id)
       // Uten id-en i økten ga en oppfrisking av siden et nytt tilbud, og en ny lenke.
       leggTilbudIOkt({ id: lagret.id, input, resultat: nytt })
@@ -49,7 +59,8 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
       setEndret(false)
       return lagret.id
     } catch (err) {
-      setLagretStatus('feil')
+      setLagretStatus('idle')
+      setLagrefeil(feiltekst(err))
       throw err
     }
   }
@@ -176,7 +187,7 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
         <Textarea
           id="tilbudstekst"
           value={tilbudstekst}
-          readOnly={laast}
+          readOnly={laast || lagretStatus === 'lagrer'}
           onChange={(e) => {
             setTilbudstekst(e.target.value)
             setEndret(true)
@@ -196,7 +207,7 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
             {pdfStatus === 'lager' ? 'Lager PDF ...' : 'Last ned PDF'}
           </Button>
           <span role="alert" className="text-sm font-medium text-red-700">
-            {lagretStatus === 'feil' && 'Kunne ikke lagre. Prøv igjen. '}
+            {lagrefeil}{lagrefeil && ' '}
             {pdfStatus === 'feil' && 'Klarte ikke å lage PDF. Prøv igjen.'}
           </span>
         </div>

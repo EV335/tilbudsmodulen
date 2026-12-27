@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Button from '@/components/ui/Button'
+import { feiltekst, sendJson } from '@/lib/hent'
 
 interface CheckoutButtonProps {
   // Enten invoiceId (innlogget håndverker-visning) eller token
@@ -22,16 +23,10 @@ export default function CheckoutButton({ invoiceId, token }: CheckoutButtonProps
     setFeil(null)
     try {
       const url = token ? '/api/public/payments/create-checkout' : '/api/payments/create-checkout'
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(token ? { token } : { invoiceId }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Klarte ikke å starte betaling.')
-      window.location.href = data.url
+      const svar = await sendJson<{ url: string }>(url, 'POST', token ? { token } : { invoiceId }, 'Klarte ikke å starte betaling.')
+      window.location.href = svar.url
     } catch (err) {
-      setFeil(err instanceof Error ? err.message : 'Noe gikk galt.')
+      setFeil(feiltekst(err))
       setStatus('feil')
     }
   }

@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/lib/auth'
 import { hentFakturaer, hentKunde, opprettFaktura, fakturertPaaTilbud, FakturaStatus } from '@/lib/payments'
-import { beskrivelseFraTilbud, fakturaAndel, manglerForFaktura } from '@/lib/fakturagrunnlag'
+import { beskrivelseFraTilbud, fakturaAndel, manglerForFaktura, mvaInkludertITilbud } from '@/lib/fakturagrunnlag'
 import { kortbetalingAktiv } from '@/lib/kortbetaling'
 import { hentTilbud } from '@/lib/historikk'
 import { supabase } from '@/lib/supabase'
 import { formatTall } from '@/lib/format'
+import { erDato, norskDato, plussDager } from '@/lib/dato'
 
 const GYLDIGE_STATUSER: FakturaStatus[] = ['draft', 'pending', 'paid', 'failed', 'cancelled']
 
@@ -58,6 +59,7 @@ export async function POST(req: NextRequest) {
 
     let amount = body.amount
     let tilbudId: string | null = null
+    let tilbudInkludert: boolean | null = null
     let beskrivelse = String(body.beskrivelse ?? '').trim().slice(0, 2000)
 
     if (body.tilbudId) {
@@ -67,6 +69,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Fant ikke tilbud.' }, { status: 404 })
       }
       tilbudId = tilbud.id
+      tilbudInkludert = mvaInkludertITilbud(tilbud.resultat)
       const prosent = body.andelProsent ?? 100
       const andel = fakturaAndel(tilbud.resultat.pris, prosent, await fakturertPaaTilbud(session.user.id, tilbud.id))
       if ('feil' in andel) return NextResponse.json({ error: andel.feil }, { status: 400 })
@@ -81,6 +84,10 @@ export async function POST(req: NextRequest) {
     const utfort = String(body.utfort ?? '').trim().slice(0, 100)
     if (!utfort) {
       return NextResponse.json({ error: 'Skriv når arbeidet ble eller blir utført.' }, { status: 400 })
+    }
+
+    if (body.dueDate && !erDato(body.dueDate)) {
+      return NextResponse.json({ error: 'Forfallsdatoen er ikke en gyldig dato.' }, { status: 400 })
     }
 
     // Number.isFinite stopper NaN og Infinity — sistnevnte slapp gjennom
@@ -104,18 +111,14 @@ export async function POST(req: NextRequest) {
     const mangler = manglerForFaktura(firma, kortbetalingAktiv())
     if (mangler) return NextResponse.json({ error: mangler }, { status: 400 })
 
-    let dueDate = body.dueDate || null
-    if (!dueDate) {
-      const dager = firma?.betalingsbetingelser_dager ?? 14
-      const forfall = new Date()
-      forfall.setDate(forfall.getDate() + dager)
-      dueDate = forfall.toISOString().slice(0, 10)
-    }
+    const dueDate = body.dueDate || plussDager(norskDato(), firma?.betalingsbetingelser_dager ?? 14)
 
     // Satsen fryses på fakturaen nå. Endrer firmaet sats senere, skal denne
     // fakturaen stå urørt — den er allerede sendt til kunden.
     const mvaSats = Number(firma?.mva_sats ?? 0)
-    const mvaInkludert = body.mvaInkludert ?? Boolean(firma?.mva_inkludert_standard)
+    // Et tilbud har alt sagt om mva ligger inne i prisen. Firmaets standardvalg
+    // gjelder bare beløp som skrives inn for hånd.
+    const mvaInkludert = body.mvaInkludert ?? tilbudInkludert ?? Boolean(firma?.mva_inkludert_standard)
 
     const faktura = await opprettFaktura(session.user.id, {
       customerId: kunde.id,

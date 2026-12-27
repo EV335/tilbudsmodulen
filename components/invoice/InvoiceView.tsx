@@ -5,6 +5,8 @@ import type { Faktura } from '@/lib/payments'
 import { fakturaBelop } from '@/lib/mva'
 import { FAKTURA_STATUS_LABEL, FAKTURA_STATUS_FARGE, kanBetales } from '@/lib/fakturaStatus'
 import { formatKr, formatDato } from '@/lib/format'
+import { norskDato } from '@/lib/dato'
+import { feiltekst, hent, sendJson } from '@/lib/hent'
 import { kortbetalingAktiv } from '@/lib/kortbetaling'
 import Input from '@/components/ui/Input'
 import Card from '@/components/ui/Card'
@@ -32,9 +34,10 @@ export default function InvoiceView({
   const [resendStatus, setResendStatus] = useState<'idle' | 'sender' | 'sendt' | 'feil'>('idle')
   const [resendFeil, setResendFeil] = useState<string | null>(null)
   const [lenkeKopiert, setLenkeKopiert] = useState(false)
-  const [kansellerStatus, setKansellerStatus] = useState<'idle' | 'kansellerer' | 'feil'>('idle')
+  const [kansellerStatus, setKansellerStatus] = useState<'idle' | 'kansellerer'>('idle')
+  const [kansellerFeil, setKansellerFeil] = useState<string | null>(null)
   const [betalLikevel, setBetalLikevel] = useState(false)
-  const [betaltDato, setBetaltDato] = useState(() => new Date().toLocaleDateString('sv-SE'))
+  const [betaltDato, setBetaltDato] = useState(() => norskDato())
   const [bankLagrer, setBankLagrer] = useState(false)
   const [bankFeil, setBankFeil] = useState<string | null>(null)
 
@@ -43,41 +46,43 @@ export default function InvoiceView({
     setBankLagrer(true)
     setBankFeil(null)
     try {
-      const res = await fetch(`/api/invoices/${faktura.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'paid', betaltDato }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Klarte ikke å registrere betalingen.')
-      setFaktura(data)
+      setFaktura(
+        await sendJson<Faktura>(`/api/invoices/${faktura.id}`, 'PATCH', { status: 'paid', betaltDato }, 'Klarte ikke å registrere betalingen.')
+      )
     } catch (err) {
-      setBankFeil(err instanceof Error ? err.message : 'Klarte ikke å registrere betalingen.')
+      setBankFeil(feiltekst(err))
     } finally {
       setBankLagrer(false)
     }
   }
 
-  function kopierBetalingslenke() {
+  async function kopierBetalingslenke() {
     const lenke = `${window.location.origin}/betal/${faktura.public_token}`
-    navigator.clipboard.writeText(lenke)
-    setLenkeKopiert(true)
-    setTimeout(() => setLenkeKopiert(false), 2000)
+    try {
+      await navigator.clipboard.writeText(lenke)
+      setLenkeKopiert(true)
+      setTimeout(() => setLenkeKopiert(false), 2000)
+    } catch {
+      window.prompt('Kopier lenken herfra:', lenke)
+    }
   }
 
   async function handleGenererEllerResend() {
     setResendStatus('sender')
     setResendFeil(null)
     try {
-      const res = await fetch(`/api/invoices/${faktura.id}/resend`, { method: 'POST' })
-      const data = await res.json()
+      const { pdfUrl, feil } = await hent<{ pdfUrl: string; feil: string | null }>(
+        `/api/invoices/${faktura.id}/resend`,
+        'Klarte ikke å sende fakturaen.',
+        { method: 'POST' }
+      )
       // PDF-en lages og lagres selv om e-posten feiler, så lenken oppdateres
       // uansett utfall — håndverkeren skal kunne laste den ned og sende manuelt.
-      if (data.pdfUrl) setFaktura((f) => ({ ...f, pdf_url: data.pdfUrl }))
-      if (!res.ok) throw new Error(data.error || 'Klarte ikke å sende faktura.')
-      setResendStatus('sendt')
+      setFaktura((f) => ({ ...f, pdf_url: pdfUrl }))
+      setResendFeil(feil)
+      setResendStatus(feil ? 'feil' : 'sendt')
     } catch (err) {
-      setResendFeil(err instanceof Error ? err.message : 'Klarte ikke å sende faktura.')
+      setResendFeil(feiltekst(err))
       setResendStatus('feil')
     }
   }
@@ -87,19 +92,15 @@ export default function InvoiceView({
       return
     }
     setKansellerStatus('kansellerer')
+    setKansellerFeil(null)
     try {
-      const res = await fetch(`/api/invoices/${faktura.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'cancelled' }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Klarte ikke å kansellere.')
-      setFaktura(data)
-      setKansellerStatus('idle')
-    } catch {
-      setKansellerStatus('feil')
+      setFaktura(
+        await sendJson<Faktura>(`/api/invoices/${faktura.id}`, 'PATCH', { status: 'cancelled' }, 'Klarte ikke å kansellere fakturaen.')
+      )
+    } catch (err) {
+      setKansellerFeil(feiltekst(err))
     }
+    setKansellerStatus('idle')
   }
 
   const belop = fakturaBelop(faktura)
@@ -150,8 +151,8 @@ export default function InvoiceView({
           )}
           <Button variant="secondary" size="md" onClick={handleGenererEllerResend} disabled={resendStatus === 'sender'}>
             {resendStatus === 'sender' && 'Sender...'}
-            {resendStatus === 'sendt' && 'Sendt på nytt'}
-            {resendStatus === 'feil' && 'Feilet'}
+            {resendStatus === 'sendt' && 'Sendt'}
+            {resendStatus === 'feil' && 'Prøv igjen'}
             {resendStatus === 'idle' && (faktura.pdf_url ? 'Send på nytt' : 'Generer og send')}
           </Button>
         </div>
@@ -175,10 +176,9 @@ export default function InvoiceView({
         <Card padding="md">
           <p className="font-bold mb-2">Bekreftelsen har ikke landet ennå</p>
           <p className="text-black/70 mb-4">
-            Betalingen er registrert hos Stripe, men webhooken har ikke oppdatert
-            statusen her. Det pleier å ordne seg i løpet av noen minutter.
-            <strong> Ikke ta betalt på nytt</strong> før du har sjekket i
-            Stripe-dashbordet — da risikerer du å belaste kunden to ganger.
+            Betalingen er registrert hos Stripe, men statusen her er ikke oppdatert.
+            Det ordner seg som regel i løpet av noen minutter.
+            <strong> Ikke ta betalt på nytt</strong> før du har sjekket hos Stripe.
           </p>
           <Button type="button" variant="link" onClick={() => setBetalLikevel(true)}>
             Vis betaling likevel
@@ -236,10 +236,9 @@ export default function InvoiceView({
             onClick={handleKanseller}
             disabled={kansellerStatus === 'kansellerer'}
           >
-            {kansellerStatus === 'kansellerer' && 'Kansellerer...'}
-            {kansellerStatus === 'feil' && 'Feilet — prøv igjen'}
-            {kansellerStatus === 'idle' && 'Kanseller faktura'}
+            {kansellerStatus === 'kansellerer' ? 'Kansellerer...' : 'Kanseller faktura'}
           </Button>
+          {kansellerFeil && <p className="w-full text-sm text-red-700">{kansellerFeil}</p>}
         </Card>
       )}
     </div>

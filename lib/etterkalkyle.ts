@@ -464,7 +464,7 @@ export interface TreffUtvikling {
 export const MIN_FORBEDRING_PROSENTPOENG = 5
 
 /** Så mange måneder regnes som «nå», når det finnes nok historikk bak dem. */
-export const NYERE_VINDU_MAANEDER = 3
+const NYERE_VINDU_MAANEDER = 3
 
 /**
  * Hvor mange måneder som utgjør «nå» i sammenligningen.

@@ -1,10 +1,10 @@
 import { jsPDF } from 'jspdf'
-import nodemailer from 'nodemailer'
 import { kundeStatusLabel } from '@/lib/fakturaStatus'
 import { supabase } from '@/lib/supabase'
 import { Faktura, settFakturaPdfUrl, fakturaBelop } from '@/lib/payments'
 import { formatDato, formatKr } from '@/lib/format'
 import { appUrl } from '@/lib/env'
+import { sendEpost } from '@/lib/sendEpost'
 import { tilPdfTekst } from '@/lib/pdftekst'
 import { kortbetalingAktiv } from '@/lib/kortbetaling'
 
@@ -20,7 +20,7 @@ export interface FirmaInfo {
 }
 
 /** Hvordan kunden betaler. Samme tekst i PDF og e-post. */
-export function betalingslinjer(faktura: Faktura, firma: FirmaInfo | null): string[] {
+function betalingslinjer(faktura: Faktura, firma: FirmaInfo | null): string[] {
   const linjer: string[] = []
   if (firma?.bankkonto) linjer.push(`Betal til kontonummer: ${firma.bankkonto}`)
   if (kortbetalingAktiv()) linjer.push(`Betal med kort: ${fakturaBetalingslenke(faktura)}`)
@@ -28,7 +28,7 @@ export function betalingslinjer(faktura: Faktura, firma: FirmaInfo | null): stri
   return linjer
 }
 
-export function fakturaBetalingslenke(faktura: Faktura): string {
+function fakturaBetalingslenke(faktura: Faktura): string {
   return `${appUrl()}/betal/${faktura.public_token}`
 }
 
@@ -281,7 +281,7 @@ export async function genererFakturaPdf(faktura: Faktura, firma: FirmaInfo | nul
 // Supabase Storage
 // ---------------------------------------------------------------------------
 
-export async function lastOppFakturaPdf(fakturaId: string, pdfBuffer: Buffer): Promise<string> {
+async function lastOppFakturaPdf(fakturaId: string, pdfBuffer: Buffer): Promise<string> {
   const filsti = `${fakturaId}.pdf`
   const { error } = await supabase.storage
     .from('invoices')
@@ -290,30 +290,25 @@ export async function lastOppFakturaPdf(fakturaId: string, pdfBuffer: Buffer): P
   if (error) throw new Error(`Klarte ikke å laste opp faktura-PDF: ${error.message}`)
 
   const { data } = supabase.storage.from('invoices').getPublicUrl(filsti)
-  return data.publicUrl
+  // PDF-en skrives over når fakturaen sendes på nytt. Uten et nytt ledd i
+  // adressen kan nettleseren vise den gamle.
+  return `${data.publicUrl}?v=${Date.now()}`
 }
 
 // ---------------------------------------------------------------------------
-// E-postutsending — gjenbruker samme SMTP-transport (Resend) som magic-link
+// E-postutsending
 // ---------------------------------------------------------------------------
 
 /**
  * Utfallet av et forsøk på å sende fakturaen.
  *
- * Funksjonen kaster aldri — se catch-blokken nedenfor for hvorfor. Men den må
- * kunne SI FRA at den ikke sendte: webhooken skal svelge feilen (betalingen har
- * allerede skjedd), mens «Send på nytt» må vise den, for det er der
- * håndverkeren aktivt ber om å få e-posten av gårde.
- *
- * `kanProeveIgjen` skiller infrastruktur fra data: en SMTP-feil går som regel
- * over, en kunde uten e-postadresse gjør ikke det — der må håndverkeren fikse
- * kundekortet, og «prøv igjen» er feil råd.
+ * Funksjonen kaster aldri: webhooken kaller den etter at betalingen er
+ * registrert, og et kast der fikk Stripe til å prøve igjen uten at e-posten kom
+ * fram. Men den må SI FRA når den ikke sendte, så «Send på nytt» kan vise det.
  */
-export type EpostResultat =
-  | { sendt: true }
-  | { sendt: false; grunn: string; kanProeveIgjen: boolean }
+type EpostResultat = { sendt: true } | { sendt: false; grunn: string }
 
-export async function sendFakturaEpost(
+async function sendFakturaEpost(
   faktura: Faktura,
   pdfBuffer: Buffer,
   firma: FirmaInfo | null
@@ -323,53 +318,29 @@ export async function sendFakturaEpost(
     return {
       sendt: false,
       grunn: 'Kunden mangler e-postadresse. Legg den inn på kundekortet og prøv igjen.',
-      kanProeveIgjen: false,
     }
   }
 
-  const transporter = nodemailer.createTransport({
-    host: process.env.EMAIL_SERVER_HOST,
-    port: Number(process.env.EMAIL_SERVER_PORT ?? 587),
-    auth: {
-      user: process.env.EMAIL_SERVER_USER,
-      pass: process.env.EMAIL_SERVER_PASSWORD,
-    },
+  const avsender = firma?.firmanavn || 'TilbudsMaskinen'
+  const belop = formatKr(fakturaBelop(faktura).total)
+  const innhold =
+    faktura.status === 'paid'
+      ? `Vedlagt finner du faktura ${faktura.invoice_number} på ${belop} — betalt, kvittering vedlagt.`
+      : `Vedlagt finner du faktura ${faktura.invoice_number} på ${belop}.${faktura.due_date ? ` Forfall er ${formatDato(faktura.due_date)}.` : ''}\n\n${betalingslinjer(faktura, firma).join('\n')}`
+
+  const sendt = await sendEpost({
+    til: faktura.kunde.epost,
+    emne: `Faktura ${faktura.invoice_number} fra ${avsender}`,
+    tekst: `Hei ${faktura.kunde.navn},\n\n${innhold}\n\nMed vennlig hilsen\n${avsender}`,
+    // Svarer kunden, skal det gå til håndverkeren og ikke til avsenderadressen.
+    svarTil: firma?.epost,
+    vedlegg: [
+      { filename: `faktura-${faktura.invoice_number}.pdf`, content: pdfBuffer, contentType: 'application/pdf' },
+    ],
   })
-
-  try {
-    await transporter.sendMail({
-      from: process.env.EMAIL_FROM,
-      to: faktura.kunde.epost,
-      // Svarer kunden, skal det gå til håndverkeren og ikke til avsenderadressen.
-      ...(firma?.epost ? { replyTo: firma.epost } : {}),
-      subject: `Faktura ${faktura.invoice_number} fra ${firma?.firmanavn || 'TilbudsMaskinen'}`,
-      text:
-        faktura.status === 'paid'
-          ? `Hei ${faktura.kunde.navn},\n\nVedlagt finner du faktura ${faktura.invoice_number} på ${formatKr(fakturaBelop(faktura).total)} — betalt, kvittering vedlagt.\n\nMed vennlig hilsen\n${firma?.firmanavn || 'TilbudsMaskinen'}`
-          : `Hei ${faktura.kunde.navn},\n\nVedlagt finner du faktura ${faktura.invoice_number} på ${formatKr(fakturaBelop(faktura).total)}.${faktura.due_date ? ` Forfall er ${formatDato(faktura.due_date)}.` : ''}\n\n${betalingslinjer(faktura, firma).join('\n')}\n\nMed vennlig hilsen\n${firma?.firmanavn || 'TilbudsMaskinen'}`,
-      attachments: [
-        {
-          filename: `faktura-${faktura.invoice_number}.pdf`,
-          content: pdfBuffer,
-          contentType: 'application/pdf',
-        },
-      ],
-    })
-    return { sendt: true }
-  } catch (err) {
-    // Denne funksjonen kalles fra Stripe-webhooken, etter at betalingen er
-    // registrert og fakturaen markert betalt. En e-postfeil skal derfor ikke
-    // kaste videre: da ville webhooken svart 500, Stripe prøvd igjen, og
-    // idempotency-sjekken stoppet det andre forsøket — uten at e-posten kom
-    // frem uansett. Vi logger i stedet, og håndverkeren kan bruke "Send på
-    // nytt" på fakturasiden.
-    console.error(`Klarte ikke å sende faktura-e-post for ${faktura.invoice_number}:`, err)
-    return {
-      sendt: false,
-      grunn: 'E-posten kunne ikke sendes akkurat nå.',
-      kanProeveIgjen: true,
-    }
-  }
+  return sendt
+    ? { sendt: true }
+    : { sendt: false, grunn: 'E-posten kunne ikke sendes akkurat nå. Last ned PDF-en og send den selv, eller prøv igjen om litt.' }
 }
 
 // ---------------------------------------------------------------------------

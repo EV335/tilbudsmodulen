@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import type { OffentligFaktura } from '@/lib/payments'
+import { useFaktura } from '@/lib/useFaktura'
 import { kundeStatusLabel, FAKTURA_STATUS_FARGE, kanBetales } from '@/lib/fakturaStatus'
 import { formatKr, formatDato } from '@/lib/format'
 import { kortbetalingAktiv } from '@/lib/kortbetaling'
@@ -12,11 +13,6 @@ import Button from '@/components/ui/Button'
 import CheckoutButton from '@/components/payments/CheckoutButton'
 import PaymentIntentForm from '@/components/payments/PaymentIntentForm'
 
-// Webhooken fra Stripe lander typisk på under et sekund, men vi gir den
-// rikelig margin før vi lar kunden se betalingsknappen igjen.
-const MAKS_BEKREFTELSESFORSOK = 10
-const BEKREFTELSESINTERVALL_MS = 2000
-
 // Offentlig, uinnlogget betalingsside for sluttkunden — nås via en delt
 // lenke (e-post eller PDF), autentisert kun av det uggjettbare tokenet i
 // URL-en. Ingen håndverker-handlinger her (ingen "send på nytt" e.l.), kun
@@ -24,58 +20,23 @@ const BEKREFTELSESINTERVALL_MS = 2000
 export default function OffentligBetalingsSide() {
   const params = useParams<{ token: string }>()
   const searchParams = useSearchParams()
-  const [faktura, setFaktura] = useState<OffentligFaktura | null>(null)
-  const [feil, setFeil] = useState<string | null>(null)
-  const [bekreftelseUtlopt, setBekreftelseUtlopt] = useState(false)
   const [betalLikevel, setBetalLikevel] = useState(false)
 
   const betalt = searchParams.get('betalt') === '1'
   const avbrutt = searchParams.get('avbrutt') === '1'
 
-  useEffect(() => {
-    let aktiv = true
-    let forsok = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    async function hent() {
-      try {
-        const res = await fetch(`/api/public/invoices/${params.token}`, { cache: 'no-store' })
-        if (!res.ok) throw new Error('Fant ikke faktura')
-        const data: OffentligFaktura = await res.json()
-        if (!aktiv) return
-        setFaktura(data)
-
-        // Kunden er nettopp sendt hit fra Stripe, men det er webhooken som
-        // markerer fakturaen betalt — og den bruker gjerne et par sekunder.
-        // Uten denne pollingen ville kunden sett "Venter på betaling" rett
-        // etter at de faktisk betalte.
-        if (betalt && data.status !== 'paid') {
-          if (forsok < MAKS_BEKREFTELSESFORSOK) {
-            forsok++
-            timer = setTimeout(hent, BEKREFTELSESINTERVALL_MS)
-          } else {
-            // Gir vi aldri opp, står en gammel bokmerket ?betalt=1-lenke uten
-            // betalingsmulighet for alltid.
-            setBekreftelseUtlopt(true)
-          }
-        }
-      } catch {
-        if (aktiv) setFeil('Fant ikke fakturaen. Sjekk at du har hele lenken.')
-      }
-    }
-
-    hent()
-    return () => {
-      aktiv = false
-      if (timer) clearTimeout(timer)
-    }
-  }, [params.token, betalt])
+  const { faktura, feil, venterPaBekreftelse, bekreftelseGaUt } = useFaktura<OffentligFaktura>(
+    `/api/public/invoices/${params.token}`,
+    betalt
+  )
 
   if (feil) {
     return (
       <Section spacing="none" className="py-16 text-center">
-        <h1 className="text-2xl font-black mb-4">Fant ikke fakturaen</h1>
-        <p className="text-white/70">{feil}</p>
+        <h1 className="text-2xl font-black mb-4">
+          {feil.status === 404 ? 'Fant ikke fakturaen' : 'Fikk ikke hentet fakturaen'}
+        </h1>
+        <p className="text-white/70">{feil.status === 404 ? 'Sjekk at du har hele lenken.' : feil.message}</p>
       </Section>
     )
   }
@@ -88,12 +49,10 @@ export default function OffentligBetalingsSide() {
     )
   }
 
-  const venterPaBekreftelse = betalt && faktura.status !== 'paid' && !bekreftelseUtlopt
   // Ga bekreftelsen ut pa tid for en kunde som NETTOPP betalte, skal ikke
   // betalingsskjemaet dukke opp igjen av seg selv. Da sto det en invitasjon til
   // a betale en gang til rett under linja som sa at betalingen var gjennomfort
   // — og dobbeltbetalingen webhooken advarer om er nettopp den.
-  const bekreftelseGaUt = betalt && bekreftelseUtlopt && faktura.status !== 'paid'
   const kanBetale =
     kanBetales(faktura.status) && !venterPaBekreftelse && (!bekreftelseGaUt || betalLikevel)
 

@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase'
 import { getStripe } from '@/lib/stripe'
 import { fakturaBelop, type MvaLinjer } from '@/lib/mva'
 import { erUuid } from '@/lib/uuid'
+import { appUrl } from '@/lib/env'
 
 // Re-eksport for server-side kallere, som allerede importerer fra payments.
 export { fakturaBelop }
@@ -22,7 +23,7 @@ export interface Kunde {
 }
 
 export type FakturaStatus = 'draft' | 'pending' | 'paid' | 'failed' | 'cancelled'
-export type BetalingsType = 'checkout' | 'payment_intent'
+type BetalingsType = 'checkout' | 'payment_intent'
 
 export interface Faktura {
   id: string
@@ -115,6 +116,7 @@ export async function oppdaterKunde(
   id: string,
   input: OpprettKundeInput
 ): Promise<Kunde | null> {
+  if (!erUuid(id)) return null
   const { data, error } = await supabase
     .from('customers')
     .update({
@@ -146,6 +148,7 @@ export class KundeHarFakturaerError extends Error {
 }
 
 export async function slettKunde(userId: string, id: string): Promise<void> {
+  if (!erUuid(id)) return
   const { error } = await supabase.from('customers').delete().eq('id', id).eq('user_id', userId)
 
   // 23503 = foreign_key_violation
@@ -446,6 +449,79 @@ export async function klargjorPaymentIntent(faktura: Faktura): Promise<string> {
   return paymentIntent.client_secret
 }
 
+/**
+ * Lager Stripe-siden kunden betaler på, og gir adressen til den. `retur` er
+ * siden kunden kommer tilbake til. Beløpet hentes alltid fra fakturaen.
+ */
+export async function lagCheckout(faktura: Faktura, retur: string): Promise<string | null> {
+  // Ellers ligger det en betalbar side igjen for hvert trykk på knappen.
+  await stengApneBetalinger(faktura)
+
+  const okt = await getStripe().checkout.sessions.create({
+    mode: 'payment',
+    payment_method_types: ['card'],
+    line_items: [
+      {
+        price_data: {
+          currency: faktura.currency,
+          product_data: { name: `Faktura ${faktura.invoice_number}` },
+          // Totalen, ikke amount: legges mva på toppen, er totalen det kunden skylder.
+          unit_amount: Math.round(fakturaBelop(faktura).total * 100),
+        },
+        quantity: 1,
+      },
+    ],
+    customer_email: faktura.kunde?.epost || undefined,
+    metadata: { invoiceId: faktura.id },
+    success_url: `${appUrl()}${retur}?betalt=1`,
+    cancel_url: `${appUrl()}${retur}?avbrutt=1`,
+  })
+  await settFakturaCheckoutSession(faktura.id, okt.id)
+  return okt.url
+}
+
+/**
+ * Har kunden betalt hos Stripe uten at beskjeden har kommet hit? Da står
+ * fakturaen ubetalt her, og en ny betaling ville trukket kunden to ganger.
+ */
+export async function erBetaltHosStripe(
+  faktura: Pick<Faktura, 'stripe_checkout_session_id' | 'stripe_payment_intent_id'>
+): Promise<boolean> {
+  const { stripe_checkout_session_id: okt, stripe_payment_intent_id: intent } = faktura
+  if (!okt && !intent) return false
+  const stripe = getStripe()
+  // En id fra en annen Stripe-konto (nøkkelbytte test/live) finnes ikke, og er ingen betaling.
+  const [o, i] = await Promise.allSettled([
+    okt ? stripe.checkout.sessions.retrieve(okt) : null,
+    intent ? stripe.paymentIntents.retrieve(intent) : null,
+  ])
+  return (
+    (o.status === 'fulfilled' && o.value?.status === 'complete') ||
+    (i.status === 'fulfilled' && (i.value?.status === 'succeeded' || i.value?.status === 'processing'))
+  )
+}
+
+/**
+ * Stenger betalinger som fortsatt står åpne hos Stripe, så en kansellert eller
+ * betalt faktura ikke kan betales en gang til. Kaster aldri: er betalingen alt
+ * ferdig eller utløpt, sier Stripe nei, og da er det ingenting å stenge.
+ */
+export async function stengApneBetalinger(
+  faktura: Pick<Faktura, 'stripe_checkout_session_id' | 'stripe_payment_intent_id'>
+): Promise<void> {
+  const { stripe_checkout_session_id: okt, stripe_payment_intent_id: intent } = faktura
+  if (!okt && !intent) return
+  try {
+    const stripe = getStripe()
+    await Promise.allSettled([
+      okt && stripe.checkout.sessions.expire(okt),
+      intent && stripe.paymentIntents.cancel(intent),
+    ])
+  } catch (err) {
+    console.warn('Kunne ikke stenge åpne betalinger hos Stripe:', err instanceof Error ? err.message : err)
+  }
+}
+
 export async function markerFakturaBetalt(invoiceId: string): Promise<Faktura> {
   const { data, error } = await supabase
     .from('invoices')
@@ -500,6 +576,7 @@ export async function fakturertPaaTilbud(userId: string, tilbudId: string): Prom
 // kreditnota/refusjon, ikke å omskrive historikken. `.neq('status', 'paid')`
 // gjør den regelen til en databasebetingelse, ikke bare en sjekk i ruten.
 export async function kansellerFaktura(userId: string, id: string): Promise<Faktura | null> {
+  if (!erUuid(id)) return null
   const { data, error } = await supabase
     .from('invoices')
     .update({ status: 'cancelled', updated_at: new Date().toISOString() })

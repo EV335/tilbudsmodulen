@@ -1,4 +1,5 @@
 import type { TilbudInput, TilbudResult } from '@/lib/ai'
+import { erDato, norskDato } from '@/lib/dato'
 import { formatKr, formatTall } from '@/lib/format'
 import { romTekst } from '@/lib/mengde'
 
@@ -59,9 +60,13 @@ export function manglerForFaktura(
 
 /** Datoen betalingen kom, som tidsstempel midt på dagen så den ikke skifter dato. */
 export function betaltTidspunkt(dato: unknown, naa: Date = new Date()): string | null {
-  if (typeof dato !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dato)) return null
-  const tid = new Date(`${dato}T11:00:00Z`)
-  if (Number.isNaN(tid.getTime()) || tid.toISOString().slice(0, 10) !== dato) return null
-  const iDag = naa.toLocaleDateString('sv-SE', { timeZone: 'Europe/Oslo' })
-  return dato <= iDag ? tid.toISOString() : null
+  return erDato(dato) && dato <= norskDato(naa) ? `${dato}T11:00:00.000Z` : null
+}
+
+/**
+ * Ligger mva alt inne i tilbudsprisen? Nye tilbud legger den alltid på toppen,
+ * men eldre kan ha den inkludert.
+ */
+export function mvaInkludertITilbud({ pris, mva }: Pick<TilbudResult, 'pris' | 'mva'>): boolean {
+  return mva !== undefined && mva.sats > 0 && mva.total === pris
 }
