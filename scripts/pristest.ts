@@ -22,12 +22,25 @@ import {
   omfangTekst,
 } from '@/lib/priser'
 import { filtype, forhandsvalgt, tilRom, tolkRom } from '@/lib/plantegning'
+import { lesPlan, visPlan } from '@/lib/plan3d'
+import { beregnMva } from '@/lib/mva'
+import { malerVilkaar } from '@/lib/tilbudsvilkaar'
+import {
+  angrefrist,
+  bekreftelseTilKunde,
+  byggInnhold,
+  lenkeStatus,
+  manglerIFirma,
+  norskDato,
+  type LenkeInfo,
+} from '@/lib/tilbudslenke'
 import {
   maalOpp,
   mengdeFor,
   kommerFraRom,
   fagBrukerRom,
   sjekkSamsvar,
+  romLinjer,
   romTekst,
   komplette,
   flatenTil,
@@ -928,33 +941,37 @@ async function mvaTester() {
   sjekk('AI-tekst med ore godtas', tekstNevnerPrisen('Totalt kr 22 782,50 inkl. mva', 22782.5))
   sjekk('AI-tekst med bare netto avvises', !tekstNevnerPrisen('Totalt kr 18 226,-', 22782.5))
 
-  // Haandverkerens egen kostnad gikk til AI-en, som skrev den rett inn i tilbudet
-  // («Materialkostnad: 3 903,-»). Oppdaget 2026-12-26 paa et testtilbud.
+  // AI-en skrev en gang hele tilbudet, og glemte adresse og rom (2026-12-27). Naa
+  // skriver den bare innledningen, og faar bare det den trenger til det.
   let sendt = ''
   const ekteFetch = globalThis.fetch
   process.env.OPENAI_API_KEY = 'sk-test'
-  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
-    sendt = JSON.parse(String(init?.body)).messages[1].content
-    return new Response('{}', { status: 500 })
-  }) as typeof fetch
   const stille = console.error
   console.error = () => {}
-  await genererTilbud(jobb, { sats: 25, inkludert: false })
-  // Linjepriser uten «eks. mva» summerer ikke til totalen kunden ser.
-  const medAiTekst = async (tilbudstekst: string) => {
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ tilbudstekst, risikoanalyse: 'x' }) } }] }))) as typeof fetch
-    return (await genererTilbud(jobb, { sats: 25, inkludert: false })).kilde
+  const medKunde = { ...jobb, kundenavn: 'Kari Prøve', kundeadresse: 'Eksempelveien 1', rom: [{ navn: 'Stue', lengde: 5, bredde: 4 }] }
+  const medAi = async (innledning: unknown) => {
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      sendt = JSON.parse(String(init?.body)).messages[1].content
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ innledning }) } }] }))
+    }) as typeof fetch
+    return genererTilbud(medKunde, { sats: 25, inkludert: false })
   }
-  const umerket = await medAiTekst('Vegger kr 18 226. Totalpris kr 22 782,50 inkl. mva.')
-  const merket = await medAiTekst('Vegger kr 18 226 eks. mva. Totalpris kr 22 782,50 inkl. mva.')
+  const god = await medAi('Vi maler stua di med sparkling og to strøk på veggene.')
+  const medTall = await medAi('Vi maler stua di for bare 10 000 kroner denne uken.')
+  const lover = await medAi('Vi maler stua di og gir deg full garanti på arbeidet.')
+  const tom = await medAi(undefined)
   console.error = stille
   globalThis.fetch = ekteFetch
   delete process.env.OPENAI_API_KEY
-  sjekk('AI-tekst uten «eks. mva» paa linjene avvises', umerket === 'lokalt-estimat', umerket)
-  sjekk('AI-tekst med riktig merking godtas', merket === 'ai', merket)
-  sjekk('AI-en faar omfanget', sendt.includes('maling') || sendt.includes('Male'))
-  sjekk('AI-en faar aldri haandverkerens kostnader', !/materialkostnad|timepris|timer|margin/i.test(sendt), sendt)
+  const g = vanligeMellomrom(god.tilbudstekst)
+  sjekk('AI-innledningen kommer med', god.kilde === 'ai' && g.includes('Hei Kari Prøve,\nVi maler stua di'))
+  sjekk('adresse, rom og pris staar der uansett hva AI-en skriver',
+    [god, medTall, tom].every((r) => /Sted: Eksempelveien 1[\s\S]*Rom: Stue[\s\S]*kr 22 782,50/.test(vanligeMellomrom(r.tilbudstekst))))
+  sjekk('innledning med tall forkastes', medTall.kilde === 'lokalt-estimat' && !medTall.tilbudstekst.includes('denne uken'))
+  sjekk('innledning med løfter forkastes', lover.kilde === 'lokalt-estimat')
+  sjekk('manglende innledning gir den faste', tom.tilbudstekst.includes('Takk for forespørselen'))
+  sjekk('AI-en faar vite hva jobben er', sendt.includes('Male') || sendt.includes('maling'))
+  sjekk('AI-en faar aldri kostnader, navn eller adresse', !/materialkostnad|timepris|timer|margin|Kari|Eksempelveien|\d{3}/i.test(sendt), sendt)
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,8 +1157,62 @@ function plantegningTester() {
 }
 plantegningTester()
 
+function lenkeTester() {
+  console.log('\n3D og tilbudslenke')
+  const hjorner = (x: number, y: number, b: number, h: number) => [{ x, y }, { x: x + b, y }, { x: x + b, y: y + h }, { x, y: y + h }]
+  const r = (o: object) => ({ etasje: '1. etasje', enhet: '', navn: 'Stue', lengde: 5, bredde: 4, arealM2: 20, hoyde: null, dorer: 1, vinduer: 2, kilde: 'areal', utgave: 'ny', side: 1, ...o })
+  // Siden er dobbelt så høy som bred. 1 m = 10 tusendeler i høyden og 20 i bredden.
+  const les = (...rom: object[]) => tolkRom({ rom, sider: [{ side: 1, sideforhold: 0.5 }], merknader: [] }).rom
+  const [stue, bad] = les(r({ hjorner: hjorner(0, 0, 100, 40) }), r({ navn: 'Bad', arealM2: 4, hjorner: hjorner(110, 0, 40, 20) }))
+  sjekk('formen får riktig målestokk begge veier', JSON.stringify(stue.form) === '[[0,0],[5,0],[5,4],[0,4]]', JSON.stringify(stue.form))
+  sjekk('rommene ligger riktig mot hverandre', bad.form?.[0][0] === 5.5)
+  const uten = les(r({ hjorner: hjorner(0, 0, 100, 40) }), r({ hjorner: hjorner(0, 50, 100, 40) }), r({ navn: 'Feil', arealM2: 4, hjorner: hjorner(0, 100, 100, 40) }))
+  sjekk('form som ikke stemmer med arealet utelates, rommet beholdes', uten.length === 3 && Boolean(uten[1].form) && !uten[2].form)
+  sjekk('omriss som krysser seg selv utelates', !les(r({ hjorner: [{ x: 0, y: 0 }, { x: 100, y: 40 }, { x: 100, y: 0 }, { x: 0, y: 40 }] }))[0].form)
+  sjekk('manglende hjørner velter ikke lesingen', les(r({})).length === 1 && les(r({ hjorner: 'x' })).length === 1)
+
+  const flate = (id: string, navn: string) => ({ id, gruppe: 'a', etasje: '1. etasje', enhet: '', navn, form: stue.form! })
+  const plan = [flate('1', 'Stue'), flate('2', 'Bad'), { ...flate('3', 'Loft'), gruppe: 'b' }]
+  const vist = visPlan(plan, [{ navn: 'Stue', lengde: 5, bredde: 4, planId: '1' }])
+  sjekk('bare rom i tilbudet står som med', vist[0].rom.map((x) => x.med).join() === 'true,false')
+  sjekk('romlisten viser samme areal som tilbudet', visPlan(plan, [{ navn: 'Stue', lengde: 5.4, bredde: 3.7, planId: '1' }])[0].rom[0].areal === 20)
+  sjekk('etasje uten rom i tilbudet vises ikke', vist.length === 1)
+  sjekk('ugyldig plan fra klienten vaskes bort', lesPlan([{ id: 'x', form: [[0, 0], [1e9, 0], [1, 1]] }, null, { id: 'y' }]) === undefined && lesPlan(plan)?.length === 3)
+
+  const linjer = romLinjer([
+    { navn: '1. etasje, Leilighet 1, Stue', lengde: 5, bredde: 4, planId: '1' },
+    { navn: '1. etasje, Leilighet 1, Bad', lengde: 2, bredde: 2, planId: '2' },
+  ])
+  sjekk('rommene samles per etasje og boenhet', linjer?.join() === '1. etasje, Leilighet 1: Stue 20 m², Bad 4 m²', linjer?.join())
+  sjekk('bad i prisen gir ikke «våtrom ikke med»',
+    !malerVilkaar(1000, [], 14, ['1. etasje, Bad']).includes('våtrom') && malerVilkaar(1000, [], 14, ['Stue', 'Badstuegangen']).includes('våtrom'))
+
+  sjekk('angrefristen er 14 dager', angrefrist(new Date('2026-06-02T10:00:00Z')) === '2026-06-16')
+  sjekk('angrefrist på helg og helligdag flyttes', angrefrist(new Date('2026-12-11T10:00:00Z')) === '2026-12-28')
+  sjekk('angrefrist i påsken flyttes forbi 2. påskedag', angrefrist(new Date('2026-03-19T10:00:00Z')) === '2026-04-07')
+  sjekk('datoen er norsk like etter midnatt', norskDato(new Date('2026-06-01T22:30:00Z')) === '2026-06-02')
+
+  const firma = { firmanavn: 'Prøvemaler', orgnr: null, adresse: 'Eksempelveien 1', telefon: '40000000', epost: 'x@example.com', mva_sats: 25, logo_url: null }
+  sjekk('firma uten telefon kan ikke dele', manglerIFirma({ ...firma, telefon: ' ' }).join() === 'telefon' && manglerIFirma(null).length === 4 && manglerIFirma(firma).length === 0)
+  const resultat = { pris: 1000, tidsbrukTimer: 77, materialkostTotal: 333, marginKr: 222, marginProsent: 22, risikoanalyse: 'hemmelig', materialforbruk: '', tilbudstekst: 'Teksten', kilde: 'ai' as const }
+  const innhold = byggInnhold({ jobbType: 'Maler', timepris: 600, linjer: [], plan }, resultat, beregnMva(1000, 25, false), firma, 'privat')
+  sjekk('kunden får aldri timer, kostnader eller margin', !/tidsbruk|material|margin|timepris|hemmelig/i.test(JSON.stringify(innhold)))
+  const brev = (type: 'privat' | 'bedrift', tidligStart: boolean) =>
+    bekreftelseTilKunde({ ...innhold, kundetype: type }, { navn: 'Kari', tid: 'nå', tidligStart, url: 'u', frist: '2026-06-16', totalTekst: 'kr 1250' })
+  sjekk('bekreftelsen har hele avtalen, angrerett og skjema', ['Teksten', 'ANGRERETT', 'ANGRESKJEMA', 'etter 16.6.2026'].every((t) => brev('privat', false).includes(t)))
+  sjekk('bedrift får ingen angrerett', !/angre/i.test(brev('bedrift', false)))
+
+  const lenke = { deltAt: '2026-06-01T10:00:00.000Z', gyldigTil: '2026-06-15', meldinger: [], apnetAt: null, godtattAt: null, angretAt: null, trukketAt: null } as unknown as LenkeInfo
+  const status = (o: object, naa = '2026-06-10T10:00:00Z') => lenkeStatus({ ...lenke, ...o }, new Date(naa)).tekst
+  sjekk('status følger det siste som skjedde',
+    [status({}), status({ apnetAt: 'x' }), status({ meldinger: [{ tid: '2026-06-02T10:00:00.000Z' }] }), status({ godtattAt: 'x' }), status({ godtattAt: 'x', angretAt: 'x' }), status({}, '2026-06-16T10:00:00Z')].join() ===
+      'Lenke laget,Åpnet av kunden,Kunden har skrevet,Godtatt,Kunden har angret,Utløpt')
+  sjekk('melding fra før ny deling er besvart', status({ meldinger: [{ tid: '2026-05-30T10:00:00.000Z' }] }) === 'Lenke laget')
+}
+lenkeTester()
+
 mvaTester().then(fakturaTester).then(oppdragTester).then(() => {
-  const ANTALL = 282
+  const ANTALL = 306
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })

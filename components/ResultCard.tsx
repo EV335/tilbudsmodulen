@@ -1,11 +1,16 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { TilbudInput, TilbudResult } from '@/lib/ai'
 import { formatKr, formatTall } from '@/lib/format'
 import { omfangTekst } from '@/lib/priser'
-import { useFirma, type Firma } from '@/components/FirmaProvider'
+import { visPlan } from '@/lib/plan3d'
+import { lastNedTilbudPdf } from '@/lib/lastNedPdf'
+import { leggTilbudIOkt } from '@/lib/tilbudsokt'
+import { useFirma } from '@/components/FirmaProvider'
+import Boligvisning from '@/components/Boligvisning'
+import DelTilbud from '@/components/DelTilbud'
 import Card from '@/components/ui/Card'
 import Textarea from '@/components/ui/Textarea'
 import Button from '@/components/ui/Button'
@@ -16,90 +21,52 @@ interface ResultCardProps {
   tilbudId?: string
 }
 
-async function hentLogoSomDataUrl(url: string): Promise<string | null> {
-  try {
-    const res = await fetch(url)
-    const blob = await res.blob()
-    return await new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(reader.result as string)
-      reader.onerror = reject
-      reader.readAsDataURL(blob)
-    })
-  } catch {
-    return null
-  }
-}
-
-function hentBildeStorrelse(dataUrl: string): Promise<{ w: number; h: number } | null> {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight })
-    img.onerror = () => resolve(null)
-    img.src = dataUrl
-  })
-}
-
-async function lastNedPdf(tilbudstekst: string, input: TilbudInput, resultat: TilbudResult, firma: Firma | null) {
-  // Lastes først når brukeren trykker på knappen: jsPDF var klart tyngst i
-  // startbunten til /result.
-  const [{ jsPDF }, { tegnTilbud }] = await Promise.all([import('jspdf'), import('@/lib/tilbudPdf')])
-
-  let logo = null
-  if (firma?.logo_url) {
-    const dataUrl = await hentLogoSomDataUrl(firma.logo_url)
-    const dim = dataUrl ? await hentBildeStorrelse(dataUrl) : null
-    if (dataUrl && dim) logo = { dataUrl, ...dim }
-  }
-
-  const doc = new jsPDF({ unit: 'pt', format: 'a4' })
-  tegnTilbud(doc, {
-    tekst: tilbudstekst,
-    pris: resultat.pris,
-    mva: resultat.mva,
-    jobbType: input.jobbType,
-    kundenavn: input.kundenavn,
-    kundeadresse: input.kundeadresse,
-    dato: new Date(),
-    firma,
-    logo,
-  })
-
-  const navn = (input.kundenavn || input.jobbType).toLowerCase().replace(/[^a-z0-9æøå]+/gi, '-')
-  doc.save(`tilbud-${navn}.pdf`)
-}
-
 export default function ResultCard({ resultat, input, tilbudId }: ResultCardProps) {
   const firma = useFirma()
-  const [visTilbud, setVisTilbud] = useState(false)
   const [tilbudstekst, setTilbudstekst] = useState(resultat.tilbudstekst)
   const [lagretStatus, setLagretStatus] = useState<'idle' | 'lagrer' | 'lagret' | 'feil'>('idle')
   const [aktivId, setAktivId] = useState<string | undefined>(tilbudId)
+  const [endret, setEndret] = useState(false)
+  const [laast, setLaast] = useState(false)
+  const etasjer = useMemo(() => visPlan(input.plan, input.rom), [input])
   const [pdfStatus, setPdfStatus] = useState<'idle' | 'lager' | 'feil'>('idle')
 
-  async function lagreIHistorikk() {
+  async function lagre(): Promise<string> {
     setLagretStatus('lagrer')
     try {
-      const url = aktivId ? `/api/tilbud/${aktivId}` : '/api/tilbud'
-      const method = aktivId ? 'PATCH' : 'POST'
-      const res = await fetch(url, {
-        method,
+      const nytt = { ...resultat, tilbudstekst }
+      const res = await fetch(aktivId ? `/api/tilbud/${aktivId}` : '/api/tilbud', {
+        method: aktivId ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input, resultat: { ...resultat, tilbudstekst } }),
+        body: JSON.stringify({ input, resultat: nytt }),
       })
-      if (!res.ok) throw new Error('Lagring feilet')
       const lagret = await res.json()
+      if (!res.ok) throw new Error(lagret.error)
       setAktivId(lagret.id)
+      // Uten id-en i økten ga en oppfrisking av siden et nytt tilbud, og en ny lenke.
+      leggTilbudIOkt({ id: lagret.id, input, resultat: nytt })
       setLagretStatus('lagret')
-    } catch {
+      setEndret(false)
+      return lagret.id
+    } catch (err) {
       setLagretStatus('feil')
+      throw err
     }
   }
 
   async function handleLastNedPdf() {
     setPdfStatus('lager')
     try {
-      await lastNedPdf(tilbudstekst, input, resultat, firma)
+      await lastNedTilbudPdf({
+        tekst: tilbudstekst,
+        pris: resultat.pris,
+        mva: resultat.mva,
+        jobbType: input.jobbType,
+        kundenavn: input.kundenavn,
+        kundeadresse: input.kundeadresse,
+        dato: new Date(),
+        firma,
+      })
       setPdfStatus('idle')
     } catch {
       setPdfStatus('feil')
@@ -132,7 +99,7 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
         <div className="text-sm text-black/50 mt-2">
           {input.jobbType} · {omfangTekst(input.jobbType, input.linjer, input.romstorrelseM2)}
           {input.kundenavn ? ` · ${input.kundenavn}` : ''}
-          {resultat.kilde === 'lokalt-estimat' && ' · Lokalt estimat (ingen API-nøkkel satt)'}
+          {resultat.kilde === 'lokalt-estimat' && ' · Fast innledning uten AI'}
         </div>
       </Card>
 
@@ -194,55 +161,48 @@ export default function ResultCard({ resultat, input, tilbudId }: ResultCardProp
         <p className="text-base leading-relaxed">{resultat.risikoanalyse}</p>
       </Card>
 
-      <div className="flex gap-4">
-        {!visTilbud && (
-          <Button fullWidth className="flex-1" onClick={() => setVisTilbud(true)}>
-            Generer tilbud
-          </Button>
-        )}
-        <Button
-          variant="secondaryDark"
-          fullWidth
-          className="flex-1"
-          onClick={lagreIHistorikk}
-          disabled={lagretStatus === 'lagrer'}
-        >
-          {lagretStatus === 'lagrer' && (aktivId ? 'Oppdaterer...' : 'Lagrer...')}
-          {lagretStatus === 'lagret' && (aktivId ? 'Oppdatert i historikk' : 'Lagret i historikk')}
-          {lagretStatus === 'feil' && 'Kunne ikke lagre — prøv igjen'}
-          {lagretStatus === 'idle' && (aktivId ? 'Oppdater i historikk' : 'Lagre i historikk')}
-        </Button>
-      </div>
-
-      {visTilbud && (
-        <Card className="space-y-4">
-          <div className="text-sm font-bold text-black/50 uppercase tracking-wide">Tilbudstekst (redigerbar)</div>
-          <Textarea
-            id="tilbudstekst"
-            value={tilbudstekst}
-            onChange={(e) => {
-              setTilbudstekst(e.target.value)
-              // Ellers sto det «Oppdatert i historikk» om tekst som ikke var lagret.
-              setLagretStatus('idle')
-            }}
-            rows={24}
-            className="font-sans leading-relaxed"
-          />
-          <div className="flex flex-wrap gap-4">
-            <Button variant="gold" size="md" onClick={handleLastNedPdf} disabled={pdfStatus === 'lager'}>
-              {pdfStatus === 'lager' ? 'Lager PDF...' : 'Last ned PDF'}
-            </Button>
-            <span className="self-center text-sm text-black/60">
-              Les gjennom, last ned og send PDF-en til kunden fra din egen e-post.
-            </span>
-            {pdfStatus === 'feil' && (
-              <span className="self-center text-sm font-medium text-red-600">
-                Klarte ikke å lage PDF. Prøv igjen.
-              </span>
-            )}
-          </div>
+      {etasjer.length > 0 && (
+        <Card>
+          <h2 className="mb-4 text-2xl font-black">Slik ser kunden boligen</h2>
+          <Boligvisning etasjer={etasjer} />
         </Card>
       )}
+
+      <Card className="space-y-4">
+        <label htmlFor="tilbudstekst" className="block text-2xl font-black">
+          Tilbudsteksten
+        </label>
+        <p className="text-black/70">Les gjennom og rett det du vil. Dette er avtalen kunden godtar.</p>
+        <Textarea
+          id="tilbudstekst"
+          value={tilbudstekst}
+          readOnly={laast}
+          onChange={(e) => {
+            setTilbudstekst(e.target.value)
+            setEndret(true)
+            // Ellers sto det «Lagret» om tekst som ikke var lagret.
+            setLagretStatus('idle')
+          }}
+          rows={24}
+          className="font-sans leading-relaxed"
+        />
+        <div className="flex flex-wrap items-center gap-4">
+          {!laast && (
+            <Button variant="secondary" size="md" onClick={() => lagre().catch(() => {})} disabled={lagretStatus === 'lagrer'}>
+              {lagretStatus === 'lagrer' ? 'Lagrer ...' : lagretStatus === 'lagret' ? 'Lagret' : 'Lagre uten å sende'}
+            </Button>
+          )}
+          <Button variant="link" onClick={handleLastNedPdf} disabled={pdfStatus === 'lager'}>
+            {pdfStatus === 'lager' ? 'Lager PDF ...' : 'Last ned PDF'}
+          </Button>
+          <span role="alert" className="text-sm font-medium text-red-700">
+            {lagretStatus === 'feil' && 'Kunne ikke lagre. Prøv igjen. '}
+            {pdfStatus === 'feil' && 'Klarte ikke å lage PDF. Prøv igjen.'}
+          </span>
+        </div>
+      </Card>
+
+      <DelTilbud tilbudId={tilbudId} lagre={lagre} endret={endret} onGodtatt={() => setLaast(true)} />
     </div>
   )
 }

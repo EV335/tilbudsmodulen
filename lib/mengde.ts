@@ -33,6 +33,8 @@ export interface Rom {
   /** Antall, ikke areal. Håndverkeren teller dører; han måler dem ikke. */
   dorer?: number
   vinduer?: number
+  /** Peker til formen i `TilbudInput.plan` naar rommet kom fra en plantegning. */
+  planId?: string
 }
 
 /**
@@ -256,6 +258,22 @@ export function romTekst(rom: Rom[]): string | null {
       return `${navn} (${maal})`
     })
     .join(', ')
+}
+
+/**
+ * Rommene fra en plantegning, samlet per etasje og boenhet. Et helt hus paa én
+ * linje er det ingen som leser. Null naar rommene er maalt for haand.
+ */
+export function romLinjer(rom: Rom[]): string[] | null {
+  if (!rom.some((r) => r.planId)) return null
+  const grupper = new Map<string, string[]>()
+  komplette(rom).forEach((r, i) => {
+    const deler = (r.navn?.trim() || `Rom ${i + 1}`).split(', ')
+    const navn = deler.pop()!
+    const sted = deler.join(', ') || 'Andre rom'
+    grupper.set(sted, [...(grupper.get(sted) ?? []), `${navn} ${formatTall(rundEn(r.lengde! * r.bredde!))} m²`])
+  })
+  return [...grupper].map(([sted, navn]) => `${sted}: ${navn.join(', ')}`)
 }
 
 /**

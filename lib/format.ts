@@ -45,6 +45,7 @@ export function formatDato(iso: string): string {
 
 export function formatDatoTid(iso: string): string {
   return new Date(iso).toLocaleString('nb-NO', {
+    timeZone: 'Europe/Oslo',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

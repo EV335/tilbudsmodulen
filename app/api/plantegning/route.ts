@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { MAKS_FIL_BYTE, filtype } from '@/lib/plantegning'
 import { lesPlantegning } from '@/lib/plantegningAi'
 
-export const maxDuration = 60
+export const maxDuration = 180
 
 // Filen kommer som raa bytes i kroppen og lagres ikke hos oss.
 export async function POST(req: NextRequest) {

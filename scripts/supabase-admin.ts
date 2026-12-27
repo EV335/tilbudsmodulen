@@ -149,6 +149,8 @@ const FORVENTET: { tabell: string; kolonne?: string }[] = [
   { tabell: 'payments' },
   { tabell: 'prissatser' },
   { tabell: 'etterkalkyler' },
+  { tabell: 'tilbud_lenker' },
+  { tabell: 'tilbud_meldinger' },
   { tabell: 'invoices', kolonne: 'public_token' },
   { tabell: 'invoices', kolonne: 'mva_sats' },
   { tabell: 'firma', kolonne: 'standard_timepris' },

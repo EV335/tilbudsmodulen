@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { KILDE_TEKST, MAKS_FIL_BYTE, forhandsvalgt, tilRom, type PlanRom, type PlanSvar } from '@/lib/plantegning'
 import type { Rom } from '@/lib/mengde'
+import type { PlanFlate } from '@/lib/plan3d'
 import { tilTall } from '@/lib/tall'
 import { formatTall } from '@/lib/format'
 import Input from '@/components/ui/Input'
@@ -44,16 +45,16 @@ async function les(fil: File): Promise<PlanSvar> {
   return data as PlanSvar
 }
 
-/** Et rom med filen det kom fra. Mangler etasjen paa tegningen, navngis den per fil. */
+/** Et rom med filen det kom fra. Mangler etasjen paa tegningen, navngis den per side. */
 type FilRom = PlanRom & { fil: number }
 
-export default function Plantegning({ onLeggTil }: { onLeggTil: (rom: Rom[]) => void }) {
+export default function Plantegning({ onLeggTil }: { onLeggTil: (rom: Rom[], plan: PlanFlate[]) => void }) {
   const [laster, setLaster] = useState(false)
   const [feil, setFeil] = useState<string[]>([])
   const [merknader, setMerknader] = useState<string[]>([])
   const [rom, setRom] = useState<FilRom[]>([])
   const [filnavn, setFilnavn] = useState<string[]>([])
-  const [etasjer, setEtasjer] = useState<string[]>([])
+  const [etasjer, setEtasjer] = useState<Record<string, string>>({})
   const [valgt, setValgt] = useState<boolean[]>([])
   const [hoyde, setHoyde] = useState('')
   const [lagtTil, setLagtTil] = useState(0)
@@ -74,15 +75,18 @@ export default function Plantegning({ onLeggTil }: { onLeggTil: (rom: Rom[]) => 
     setMerknader(lest.flatMap((s) => s.merknader))
     setRom(nyeRom)
     setFilnavn(filer.map((f) => f.name))
-    setEtasjer(filer.map(() => ''))
+    setEtasjer({})
     setValgt(forhandsvalgt(nyeRom))
     setLaster(false)
   }
 
-  // En fil uten etasje heter «Tegning 2» til haandverkeren gir den navn. Uten det
-  // ville «Leilighet 1» fra tre etasjer blitt én gruppe.
-  const etasjeFor = (r: FilRom) => r.etasje || etasjer[r.fil]?.trim() || `Tegning ${r.fil + 1}`
-  const filerUtenEtasje = [...new Set(rom.filter((r) => !r.etasje).map((r) => r.fil))]
+  // En side uten etasje heter «Tegning 2» til haandverkeren gir den navn. Uten det
+  // ville «Leilighet 1» fra tre etasjer blitt én gruppe, ogsaa i én PDF.
+  const arkFor = (r: FilRom) => `${r.fil}-${r.side}`
+  const ark = [...new Map(rom.map((r) => [arkFor(r), r])).values()].sort((a, b) => a.fil - b.fil || a.side - b.side)
+  const arkNr = new Map(ark.map((r, i) => [arkFor(r), i + 1]))
+  const etasjeFor = (r: FilRom) => r.etasje || etasjer[arkFor(r)]?.trim() || `Tegning ${arkNr.get(arkFor(r))}`
+  const arkUtenEtasje = ark.filter((a) => rom.some((r) => arkFor(r) === arkFor(a) && !r.etasje))
 
   const grupper = new Map<string, number[]>()
   rom.forEach((r, i) => {
@@ -99,7 +103,28 @@ export default function Plantegning({ onLeggTil }: { onLeggTil: (rom: Rom[]) => 
   }
 
   function leggTil() {
-    onLeggTil(rom.filter((_, i) => valgt[i]).map((r) => tilRom({ ...r, etasje: etasjeFor(r) }, hoydeOk ? hoydeTall! : undefined)))
+    // Rommene som ikke er valgt, blir med i formen. Kunden ser dem som «ikke med».
+    const opplasting = crypto.randomUUID().slice(0, 8)
+    const id = (i: number) => `${opplasting}-${i}`
+    const plan = rom.flatMap((r, i): PlanFlate[] =>
+      r.form
+        ? [{
+            id: id(i),
+            gruppe: [opplasting, r.fil, r.side, etasjeFor(r)].join('|'),
+            etasje: etasjeFor(r),
+            enhet: r.enhet,
+            navn: r.navn,
+            form: r.form,
+            hoyde: r.hoyde,
+          }]
+        : []
+    )
+    const valgte = rom.flatMap((r, i) =>
+      valgt[i]
+        ? [{ ...tilRom({ ...r, etasje: etasjeFor(r) }, hoydeOk ? hoydeTall! : undefined), planId: r.form ? id(i) : undefined }]
+        : []
+    )
+    onLeggTil(valgte, plan)
     setLagtTil(antall)
     setRom([])
     setValgt([])
@@ -133,7 +158,7 @@ export default function Plantegning({ onLeggTil }: { onLeggTil: (rom: Rom[]) => 
       </div>
 
       <div aria-live="polite" className="space-y-2">
-        {laster && <p className="font-medium">Leser tegningen. Det kan ta opptil ett minutt.</p>}
+        {laster && <p className="font-medium">Leser tegningen. Det kan ta et par minutter når filen har flere etasjer.</p>}
         {lagtTil > 0 && (
           <p className="font-medium">
             {lagtTil} rom er lagt til under. Sjekk målene før du sender tilbudet.
@@ -155,14 +180,16 @@ export default function Plantegning({ onLeggTil }: { onLeggTil: (rom: Rom[]) => 
               ))}
             </ul>
           )}
-          {filerUtenEtasje.map((fil) => (
+          {arkUtenEtasje.map((a) => (
             <Input
-              key={fil}
-              id={`plan-etasje-${fil}`}
-              label={`Hvilken etasje viser tegning ${fil + 1}? (${filnavn[fil]})`}
+              key={arkFor(a)}
+              id={`plan-etasje-${arkFor(a)}`}
+              label={`Hvilken etasje viser tegning ${arkNr.get(arkFor(a))}? (${filnavn[a.fil]}${
+                ark.filter((b) => b.fil === a.fil).length > 1 ? `, side ${a.side}` : ''
+              })`}
               type="text"
-              value={etasjer[fil] ?? ''}
-              onChange={(e) => setEtasjer((f) => f.map((v, i) => (i === fil ? e.target.value.slice(0, 40) : v)))}
+              value={etasjer[arkFor(a)] ?? ''}
+              onChange={(e) => setEtasjer((f) => ({ ...f, [arkFor(a)]: e.target.value.slice(0, 40) }))}
               placeholder="f.eks. 1. etasje"
             />
           ))}

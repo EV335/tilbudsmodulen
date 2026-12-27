@@ -33,8 +33,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // /betal/[token] er sluttkundens side. De har ingen konto her, så
   // håndverkerens meny ("Nytt tilbud", "Kunder", "Mitt firma") er både
   // ubrukelig og forvirrende for dem — og "Logg inn" inviterer til en blindvei.
-  // Kunden skal se én ting: fakturaen sin og hvordan den betales.
-  const erKundeside = pathname?.startsWith('/betal')
+  // Kunden skal se én ting: fakturaen eller tilbudet sitt.
+  const erKundeside = pathname?.startsWith('/betal') || pathname?.startsWith('/tilbud/')
   if (erKundeside) {
     return <div className="min-h-screen bg-dark">{children}</div>
   }
