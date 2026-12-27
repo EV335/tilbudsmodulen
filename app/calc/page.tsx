@@ -118,7 +118,6 @@ export default function CalcPage() {
                 timepris: firma.standard_timepris,
                 marginProsent: firma.standard_margin_prosent,
                 fag: firma.standard_fag,
-                prisInklMva: Number(firma.mva_sats ?? 0) > 0 && Boolean(firma.mva_inkludert_standard),
               }
             : null
         }

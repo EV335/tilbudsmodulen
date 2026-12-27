@@ -38,12 +38,14 @@ export interface TilbudInput {
   materialkost?: number
 }
 
-/** Firmaets mva-oppsett — de samme to feltene som fakturaen bruker. */
+/**
+ * Firmaets mva-oppsett. I et tilbud legges mva alltid paa toppen: timepris og
+ * satser fylles inn eks. mva. «Beløp inkluderer mva» gjaldt ogsaa her til
+ * 2026-12-27, og da tapte haandverkeren mva-en uten aa se det.
+ */
 export interface MvaOppsett {
   /** 0 = ikke mva-registrert, eller ikke satt opp ennå. */
   sats: number
-  /** Om prisen kalkulatoren regnet ut allerede inneholder mva. */
-  inkludert: boolean
   /** Firmaets betalingsfrist, så tilbudet og fakturaen sier det samme. */
   fristDager?: number
 }
@@ -139,9 +141,8 @@ Mva ${formatTall(mva.sats)} %: ${formatKr(mva.mva)}`
 }
 
 /** Hvilken side av mva linjeprisene står på. null når det ikke er noen mva. */
-function linjeprisMerking(mva: MvaLinjer, inkludert: boolean): string | null {
-  if (mva.sats === 0) return null
-  return inkludert ? 'priser inkl. mva' : 'priser eks. mva'
+function linjeprisMerking(mva: MvaLinjer): string | null {
+  return mva.sats === 0 ? null : 'priser eks. mva'
 }
 
 /** Vilkårene legges på i koden, aldri av AI-en. Bare maler har egne ennå. */
@@ -255,8 +256,8 @@ export async function genererTilbud(
     throw new Error('Tilbudet har ingen gyldige linjer.')
   }
 
-  const mva = beregnMva(sum.prisKr, mvaOppsett.sats, mvaOppsett.inkludert)
-  const merking = linjeprisMerking(mva, mvaOppsett.inkludert)
+  const mva = beregnMva(sum.prisKr, mvaOppsett.sats, false)
+  const merking = linjeprisMerking(mva)
   const vilkaar = vilkaarFor(input, sum, mva, mvaOppsett.fristDager)
   const basis = malbasertTekst(input, sum, mva, merking, vilkaar)
   const apiKey = process.env.OPENAI_API_KEY

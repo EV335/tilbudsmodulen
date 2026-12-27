@@ -315,10 +315,10 @@ export default function InnstillingerFirmaPage() {
 
               <Checkbox
                 id="mva-inkludert"
-                label="Beløp jeg oppgir inkluderer mva"
+                label="Fakturabeløp jeg skriver selv, inkluderer mva"
                 checked={mvaInkludertStandard}
                 onChange={(e) => setMvaInkludertStandard(e.target.checked)}
-                hint="Standardvalg for nye fakturaer — du kan overstyre det per faktura. Av: mva legges på toppen (vanlig mot bedrift). På: beløpet er det kunden betaler, og mva bakes ut (vanlig mot privatpersoner)."
+                hint="Gjelder bare fakturaer der du skriver beløpet selv, og kan endres på hver faktura. I tilbud legges mva alltid på toppen."
               />
             </>
           )}

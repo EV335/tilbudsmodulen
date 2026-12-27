@@ -147,7 +147,7 @@ export async function POST(req: NextRequest) {
     // denne koden finnes for aa hindre.
     const { data: firma, error: firmafeil } = await supabase
       .from('firma')
-      .select('mva_sats, mva_inkludert_standard, betalingsbetingelser_dager')
+      .select('mva_sats, betalingsbetingelser_dager')
       .eq('user_id', session.user.id)
       .maybeSingle()
     if (firmafeil) throw firmafeil
@@ -155,7 +155,6 @@ export async function POST(req: NextRequest) {
     const result = await genererTilbud(input, {
       sats: Number(firma?.mva_sats ?? 0),
       fristDager: firma?.betalingsbetingelser_dager ?? 14,
-      inkludert: Boolean(firma?.mva_inkludert_standard),
     })
     return NextResponse.json(result)
   } catch (err) {
