@@ -16,7 +16,7 @@ import { supabase } from '@/lib/supabase'
 // Ugyldige verdier blir borte i stillhet i stedet for aa avvise hele tilbudet:
 // et rom er tilleggsinformasjon, og et regnestykke som ellers gaar opp skal
 // ikke stoppe paa en takhoyde noen har skrevet feil.
-const MAKS_ROM = 30
+const MAKS_ROM = 100 // et helt hus fra plantegning
 const MAKS_METER = 200
 const MAKS_HOYDE = 20
 const MAKS_APNINGER = 100

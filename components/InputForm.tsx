@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TilbudInput } from '@/lib/ai'
 import {
   FAG,
@@ -35,6 +35,7 @@ import {
 } from '@/lib/mengde'
 import { tilTall, tilFeltTekst } from '@/lib/tall'
 import { formatTall } from '@/lib/format'
+import Plantegning from '@/components/Plantegning'
 import Card from '@/components/ui/Card'
 import Select from '@/components/ui/Select'
 import Input from '@/components/ui/Input'
@@ -52,6 +53,7 @@ interface RomSkjema {
   hoyde: string
   dorer: string
   vinduer: string
+  fraPlan?: boolean
 }
 
 interface LinjeSkjema {
@@ -279,6 +281,23 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
     setLinjer(mal.linjer.map((l) => nyLinje(jobbType, satser, l.operasjonId, l.antall)))
   }
 
+  /** Rommene fra en plantegning legges etter de som alt er maalt. Tomme rader ryker. */
+  function leggTilRom(nye: Rom[]) {
+    const felt = (n?: number) => (n ? tilFeltTekst(n) : '')
+    setRom((forrige) => [
+      ...forrige.filter((r) => r.navn || r.lengde || r.bredde || r.hoyde || r.dorer || r.vinduer),
+      ...nye.map((r) => ({
+        ...nyttRom(r.navn),
+        lengde: felt(r.lengde),
+        bredde: felt(r.bredde),
+        hoyde: felt(r.hoyde),
+        dorer: felt(r.dorer),
+        vinduer: felt(r.vinduer),
+        fraPlan: true,
+      })),
+    ])
+  }
+
   function endreRom(index: number, endring: Partial<RomSkjema>) {
     setRom((forrige) => forrige.map((r, i) => (i === index ? { ...r, ...endring } : r)))
   }
@@ -461,8 +480,10 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
             </Button>
           </div>
 
+          <Plantegning onLeggTil={leggTilRom} />
+
           {rom.map((r, i) => (
-            <div key={r.id} className="rounded-md border-2 border-slate-200 p-4 space-y-4">
+            <RomKort key={r.id} rom={r}>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 <Input
                   id={`romnavn-${i}`}
@@ -514,7 +535,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
                   Fjern rom
                 </Button>
               )}
-            </div>
+            </RomKort>
           ))}
 
           {maal && (
@@ -780,6 +801,23 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
         {loading ? 'Beregner...' : 'Beregn tilbud'}
       </Button>
     </Card>
+  )
+}
+
+/** Rom fra en plantegning er foldet sammen: et helt hus ble ellers førti åpne skjemaer. */
+function RomKort({ rom, children }: { rom: RomSkjema; children: ReactNode }) {
+  if (!rom.fraPlan) return <div className="rounded-md border-2 border-slate-200 p-4 space-y-4">{children}</div>
+  return (
+    <details className="rounded-md border-2 border-slate-200 p-4">
+      <summary className="cursor-pointer">
+        <span className="font-bold">{rom.navn || 'Rom uten navn'}</span>{' '}
+        <span className="text-sm text-slate-600">
+          {rom.lengde || '?'} × {rom.bredde || '?'} m,{' '}
+          {rom.hoyde ? `takhøyde ${rom.hoyde} m` : 'mangler takhøyde'}
+        </span>
+      </summary>
+      <div className="mt-4 space-y-4">{children}</div>
+    </details>
   )
 }
 

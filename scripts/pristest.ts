@@ -21,6 +21,7 @@ import {
   hentOperasjon,
   omfangTekst,
 } from '@/lib/priser'
+import { filtype, forhandsvalgt, tilRom, tolkRom } from '@/lib/plantegning'
 import {
   maalOpp,
   mengdeFor,
@@ -1111,8 +1112,36 @@ async function oppdragTester() {
   sjekk('mva-totalen er uendret', beregnMva(20475, 25, false).total === 25593.75)
 }
 
+function plantegningTester() {
+  console.log('\nPlantegning')
+  const r = (o: object) => ({ etasje: '1. etasje', enhet: '', navn: 'Stue', lengde: 5, bredde: 4, arealM2: null, hoyde: null, dorer: 1, vinduer: 2, kilde: 'maal', utgave: 'ukjent', ...o })
+  const les = (...rom: object[]) => tolkRom({ rom, merknader: [] })
+
+  const areal = les(r({ lengde: 6, bredde: 3, arealM2: 20, kilde: 'areal' })).rom[0]
+  sjekk('trykt areal styrer anslåtte mål', Math.abs(areal.lengde * areal.bredde - 20) < 0.1 && Math.abs(areal.lengde / areal.bredde - 2) < 0.02)
+  const trykt = les(r({ arealM2: 15 })).rom[0]
+  sjekk('trykte mål røres ikke, men avviket vises', trykt.lengde === 5 && trykt.bredde === 4 && Boolean(trykt.varsel))
+  const bareAreal = les(r({ lengde: null, bredde: null, arealM2: 13 })).rom[0]
+  sjekk('bare areal gir et rom med riktig areal', Math.abs(bareAreal.lengde * bareAreal.bredde - 13) < 0.1 && bareAreal.kilde === 'areal')
+  const uten = les(r({ lengde: null, bredde: null }))
+  sjekk('rom uten mål utelates og nevnes', uten.rom.length === 0 && uten.merknader.length === 1)
+  sjekk('takhøyde gjettes ikke', les(r({})).rom[0].hoyde === undefined && les(r({ hoyde: 24 })).rom[0].hoyde === undefined)
+  sjekk('ugyldig svar gir tom liste', [null, {}, { rom: 'x' }, { rom: [null, 3] }].every((v) => tolkRom(v).rom.length === 0))
+  sjekk('ukjent kilde regnes som anslag', les(r({ kilde: 'tull' })).rom[0].kilde === 'anslag')
+
+  const begge = les(r({ utgave: 'eksisterende' }), r({ utgave: 'ny' }), r({ etasje: '2. etasje', utgave: 'eksisterende' })).rom
+  sjekk('samme etasje i gammel og ny plan telles ikke to ganger', forhandsvalgt(begge).join() === 'false,true,true')
+  const uavklart = les(r({ etasje: '', utgave: 'eksisterende' }), r({ etasje: '', utgave: 'ny' })).rom
+  sjekk('ukjent etasje velges ikke bort i stillhet', forhandsvalgt(uavklart).every(Boolean))
+  const ferdig = tilRom(les(r({ enhet: 'Leilighet 1' })).rom[0], 2.4)
+  sjekk('romnavnet har etasje og boenhet, og får valgt takhøyde', ferdig.navn === '1. etasje, Leilighet 1, Stue' && ferdig.hoyde === 2.4)
+  const b = (s: string) => new TextEncoder().encode(s)
+  sjekk('filtypen leses av innholdet', filtype(b('%PDF-1.7')) === 'application/pdf' && filtype(b('<html>')) === null && filtype(b('')) === null)
+}
+plantegningTester()
+
 mvaTester().then(fakturaTester).then(oppdragTester).then(() => {
-  const ANTALL = 271
+  const ANTALL = 282
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })
