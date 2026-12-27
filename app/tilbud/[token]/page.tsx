@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import type { OffentligTilbud } from '@/lib/tilbudslenke'
-import { angrerettTekst, angreskjema, visDato } from '@/lib/tilbudslenke'
+import { angrerettTekst, angreskjema, MAKS_MELDING, visDato } from '@/lib/tilbudslenke'
 import { formatDato, formatDatoTid, formatKr, formatTall } from '@/lib/format'
 import { lastNedTilbudPdf } from '@/lib/lastNedPdf'
 import Boligvisning from '@/components/Boligvisning'
@@ -20,6 +20,7 @@ export default function KundensTilbud() {
   const [tilbud, setTilbud] = useState<OffentligTilbud | null>(null)
   const [feil, setFeil] = useState<string | null>(null)
   const meldt = useRef(false)
+  const [fargeonske, setFargeonske] = useState<{ tekst: string } | null>(null)
 
   async function send(body: Record<string, unknown>): Promise<Svar> {
     try {
@@ -103,7 +104,7 @@ export default function KundensTilbud() {
         {i.etasjer.length > 0 && (
           <Card>
             <h2 className="mb-4 text-2xl font-black">Boligen din</h2>
-            <Boligvisning etasjer={i.etasjer} />
+            <Boligvisning etasjer={i.etasjer} onSend={(tekst) => setFargeonske({ tekst })} />
           </Card>
         )}
 
@@ -113,7 +114,7 @@ export default function KundensTilbud() {
           <PdfKnapp tilbud={tilbud} />
         </Card>
 
-        <Spor firma={i.firma.firmanavn} telefon={i.firma.telefon} send={send} />
+        <Spor firma={i.firma.firmanavn} telefon={i.firma.telefon} send={send} onske={fargeonske} />
 
         {kanGodta && <Godta tilbud={tilbud} send={send} onSvar={setTilbud} />}
         {tilbud.utlopt && !tilbud.godtattAt && (
@@ -220,12 +221,26 @@ function Feil({ tekst }: { tekst: string | null }) {
 
 type Send = (body: Record<string, unknown>) => Promise<Svar>
 
-function Spor({ firma, telefon, send }: { firma: string; telefon: string | null; send: Send }) {
+function Spor({ firma, telefon, send, onske }: { firma: string; telefon: string | null; send: Send; onske: { tekst: string } | null }) {
   const [type, setType] = useState<'sporsmal' | 'endring'>('sporsmal')
   const [tekst, setTekst] = useState('')
   const [kontakt, setKontakt] = useState('')
   const [status, setStatus] = useState<'idle' | 'sender' | 'sendt'>('idle')
   const [feil, setFeil] = useState<string | null>(null)
+  const forrige = useRef('')
+
+  // Fargene fra 3D-visningen legges i skjemaet, saa kunden ser hva som sendes.
+  useEffect(() => {
+    if (!onske) return
+    const gammel = forrige.current
+    forrige.current = onske.tekst
+    setType('endring')
+    setStatus('idle')
+    // Nye farger erstatter de gamle. Det kunden har skrevet selv, blir staaende.
+    setTekst((t) => (gammel && t.includes(gammel) ? t.replace(gammel, () => onske.tekst) : [t.trim(), onske.tekst].filter(Boolean).join('\n\n')))
+    document.getElementById('sporsmal')?.scrollIntoView()
+    document.getElementById('kontakt')?.focus({ preventScroll: true })
+  }, [onske])
 
   return (
     <Card id="sporsmal" className="scroll-mt-6">
@@ -276,7 +291,7 @@ function Spor({ firma, telefon, send }: { firma: string; telefon: string | null;
               </label>
             ))}
           </fieldset>
-          <Textarea id="melding" label="Meldingen din" rows={4} required maxLength={2000} value={tekst} onChange={(e) => setTekst(e.target.value)} />
+          <Textarea id="melding" label="Meldingen din" rows={tekst.includes('\n') ? 8 : 4} required maxLength={MAKS_MELDING} value={tekst} onChange={(e) => setTekst(e.target.value)} />
           <Input id="kontakt" label="Telefon eller e-post, så du får svar" type="text" required maxLength={120} value={kontakt} onChange={(e) => setKontakt(e.target.value)} />
           <Feil tekst={feil} />
           <Button type="submit" size="md" variant="secondary" disabled={status === 'sender'}>

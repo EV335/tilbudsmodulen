@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth'
 import { erEpost } from '@/lib/epost'
 import { formatDatoTid, formatKr } from '@/lib/format'
 import { sendEpost } from '@/lib/sendEpost'
-import { bekreftelseTilKunde, visDato } from '@/lib/tilbudslenke'
+import { bekreftelseTilKunde, MAKS_MELDING, visDato } from '@/lib/tilbudslenke'
 import {
   angre,
   erUtlopt,
@@ -74,9 +74,11 @@ const jobben = (rad: LenkeRad) => rad.innhold.kundeadresse || rad.innhold.kunden
 
 async function melding(rad: LenkeRad, body: Record<string, unknown>) {
   const type = body.type === 'endring' ? 'endring' : 'sporsmal'
-  const innhold = tekst(body.tekst, 2000)
+  const innhold = tekst(body.tekst, MAKS_MELDING + 1)
   const kontakt = enLinje(body.kontakt, 120)
   if (innhold.length < 2) return feil('Skriv hva du lurer på.', 400)
+  // Et fargevalg som blir kuttet, gir feil farge paa veggen.
+  if (innhold.length > MAKS_MELDING) return feil('Meldingen er for lang. Del den i to.', 400)
   if (!kontakt) return feil('Skriv telefon eller e-post, så du kan få svar.', 400)
   if (!(await lagreMelding(rad.id, { type, tekst: innhold, kontakt }))) {
     return feil(`Det er sendt mange meldinger her. Ring ${rad.innhold.firma.telefon} i stedet.`, 429)

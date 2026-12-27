@@ -23,14 +23,82 @@ export const MAKS_FLATER = 200
 const MAKS_HJORNER = 16
 const MAKS_M = 200
 
-export function polygonAreal(p: Punkt[]): number {
+/** Positivt naar hjoernene gaar en vei rundt, negativt den andre. */
+function skoelisse(p: Punkt[]): number {
   let sum = 0
   for (let i = 0; i < p.length; i++) {
     const [x1, y1] = p[i]
     const [x2, y2] = p[(i + 1) % p.length]
     sum += x1 * y2 - x2 * y1
   }
-  return Math.abs(sum) / 2
+  return sum / 2
+}
+
+export const polygonAreal = (p: Punkt[]) => Math.abs(skoelisse(p))
+export const polygonRetning = (p: Punkt[]) => (skoelisse(p) > 0 ? 1 : -1)
+
+/** Flytter alle veggene like langt ut, eller inn naar avstanden er negativ. */
+export function utvid(form: Punkt[], avstand: number): Punkt[] {
+  const d = avstand * polygonRetning(form)
+  const normal = (p: Punkt, q: Punkt): Punkt => {
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1
+    return [(q[1] - p[1]) / l, (p[0] - q[0]) / l]
+  }
+  return form.map((p, i) => {
+    const a = normal(form[(i + form.length - 1) % form.length], p)
+    const b = normal(p, form[(i + 1) % form.length])
+    // Spisse hjoerner ville ellers stukket langt ut.
+    const k = Math.max(0.35, 1 + a[0] * b[0] + a[1] * b[1])
+    return [p[0] + ((a[0] + b[0]) * d) / k, p[1] + ((a[1] + b[1]) * d) / k]
+  })
+}
+
+export function erInni(form: Punkt[], [x, y]: Punkt): boolean {
+  let inne = false
+  form.forEach(([x1, y1], i) => {
+    const [x2, y2] = form[(i + 1) % form.length]
+    if (y1 > y !== y2 > y && x < x1 + ((y - y1) / (y2 - y1)) * (x2 - x1)) inne = !inne
+  })
+  return inne
+}
+
+export interface Firkant {
+  /** Midtpunktet. */
+  x: number
+  y: number
+  b: number
+  d: number
+}
+
+/** Stoerste rette firkant som faar plass i rommet. Moebler og navn staar her. */
+export function storsteFirkant(form: Punkt[]): Firkant {
+  const xs = [...new Set(form.map((p) => p[0]))].sort((a, b) => a - b)
+  const ys = [...new Set(form.map((p) => p[1]))].sort((a, b) => a - b)
+  let best: Firkant = { x: form[0][0], y: form[0][1], b: 0, d: 0 }
+  const fri = (i: number, j: number, k: number, l: number) => {
+    for (let a = i; a < j; a++) {
+      for (let c = k; c < l; c++) if (!erInni(form, [(xs[a] + xs[a + 1]) / 2, (ys[c] + ys[c + 1]) / 2])) return false
+    }
+    return true
+  }
+  for (let i = 0; i < xs.length; i++) {
+    for (let j = i + 1; j < xs.length; j++) {
+      for (let k = 0; k < ys.length; k++) {
+        for (let l = k + 1; l < ys.length; l++) {
+          const [b, d] = [xs[j] - xs[i], ys[l] - ys[k]]
+          if (b * d > best.b * best.d && fri(i, j, k, l)) best = { x: (xs[i] + xs[j]) / 2, y: (ys[k] + ys[l]) / 2, b, d }
+        }
+      }
+    }
+  }
+  return best
+}
+
+export function omkrets(former: Punkt[][]): Firkant {
+  const xs = former.flat().map((p) => p[0])
+  const ys = former.flat().map((p) => p[1])
+  const [x1, x2, y1, y2] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  return { x: (x1 + x2) / 2, y: (y1 + y2) / 2, b: x2 - x1, d: y2 - y1 }
 }
 
 function krysser(a: Punkt, b: Punkt, c: Punkt, d: Punkt): boolean {
@@ -145,4 +213,17 @@ export function visPlan(plan: PlanFlate[] | undefined, rom: Rom[] | undefined): 
     etasjer.set(f.gruppe, etasje)
   }
   return [...etasjer.values()].filter((e) => e.rom.some((r) => r.med))
+}
+
+/**
+ * Punktet i hver etasje som skal ligge rett over det samme punktet i de andre.
+ * Tegningene har hvert sitt nullpunkt, men trappen staar paa samme sted i alle.
+ */
+export function stablepunkt(etasjer: VistEtasje[]): Punkt[] {
+  const trapper = etasjer.map((e) => e.rom.filter((r) => /trapp/i.test(r.navn)))
+  const brukTrapp = trapper.every((t) => t.length === 1)
+  return etasjer.map((e, i) => {
+    const o = omkrets((brukTrapp ? trapper[i] : e.rom).map((r) => r.form))
+    return [o.x, o.y]
+  })
 }
