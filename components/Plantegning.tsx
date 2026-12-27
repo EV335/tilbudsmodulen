@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { hent } from '@/lib/hent'
 import { KILDE_TEKST, MAKS_FIL_BYTE, forhandsvalgt, tilRom, type PlanRom, type PlanSvar } from '@/lib/plantegning'
 import type { Rom } from '@/lib/mengde'
 import type { PlanFlate } from '@/lib/plan3d'
@@ -35,14 +36,11 @@ async function les(fil: File): Promise<PlanSvar> {
   if (innhold.size > MAKS_FIL_BYTE) {
     throw new Error('filen er over 4 MB. Ta et skjermbilde av plantegningen og last opp det.')
   }
-  const res = await fetch('/api/plantegning', {
+  return hent<PlanSvar>('/api/plantegning', 'Klarte ikke å lese tegningen. Prøv igjen.', {
     method: 'POST',
     headers: { 'Content-Type': innhold.type || 'application/octet-stream' },
     body: innhold,
   })
-  const data = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(data?.error || 'klarte ikke å lese tegningen. Prøv igjen.')
-  return data as PlanSvar
 }
 
 /** Et rom med filen det kom fra. Mangler etasjen paa tegningen, navngis den per side. */

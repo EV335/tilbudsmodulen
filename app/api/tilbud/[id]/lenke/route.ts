@@ -87,8 +87,10 @@ export async function DELETE(_req: Request, { params }: Ctx) {
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return feil('Unauthorized', 401)
   try {
-    if (!(await trekkTilbake(session.user.id, params.id))) return feil(GODTATT, 409)
-    return NextResponse.json(await hentLenke(session.user.id, params.id))
+    const trukket = await trekkTilbake(session.user.id, params.id)
+    const lenke = await hentLenke(session.user.id, params.id)
+    if (!lenke) return feil('Fant ikke lenken.', 404)
+    return trukket ? NextResponse.json(lenke) : feil(GODTATT, 409)
   } catch (err) {
     console.error('Feil i DELETE lenke:', err)
     return feil('Klarte ikke å trekke tilbudet tilbake.', 500)

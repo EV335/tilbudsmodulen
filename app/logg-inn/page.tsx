@@ -57,7 +57,7 @@ export default function LoggInnPage() {
 
       {status === 'sendt' ? (
         <Card>
-          <p className="font-bold text-lg mb-2">Magic-link sendt! Sjekk e-posten.</p>
+          <p className="font-bold text-lg mb-2">Sjekk e-posten din</p>
           <p className="text-black/70">
             Vi har sendt en innloggingslenke til <span className="font-medium">{epost}</span>.
           </p>

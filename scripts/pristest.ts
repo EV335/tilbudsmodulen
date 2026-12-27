@@ -26,6 +26,7 @@ import { filtype, forhandsvalgt, tilRom, tolkRom } from '@/lib/plantegning'
 import { erInni, lesPlan, polygonAreal, stablepunkt, storsteFirkant, utvid, visPlan, type Punkt } from '@/lib/plan3d'
 import { fargePaa, fargeTekst, romVegger, settFarge } from '@/lib/farger'
 import { beregnMva } from '@/lib/mva'
+import { erDato, norskDato, plussDager } from '@/lib/dato'
 import { malerVilkaar } from '@/lib/tilbudsvilkaar'
 import {
   angrefrist,
@@ -33,7 +34,6 @@ import {
   byggInnhold,
   lenkeStatus,
   manglerIFirma,
-  norskDato,
   type LenkeInfo,
 } from '@/lib/tilbudslenke'
 import {
@@ -1007,6 +1007,33 @@ sjekk('fast pris kan ikke smugles inn paa andre operasjoner',
 //
 // Databasen byttes ut med en falsk rad i minnet: vi stubber fetch, som
 // supabase-js bruker, og lar den respektere filteret paa status.
+async function stripeTester() {
+  const { erBetaltHosStripe, stengApneBetalinger } = await import('@/lib/payments')
+  const { getStripe } = await import('@/lib/stripe')
+  const noekkel = process.env.STRIPE_SECRET_KEY
+  process.env.STRIPE_SECRET_KEY = 'sk_test_falsk'
+  const stripe = getStripe()
+  let okt = 'open'
+  let intent = 'requires_payment_method'
+  const stengt: string[] = []
+  Object.assign(stripe.checkout.sessions, { retrieve: async () => ({ status: okt }), expire: async () => { throw new Error('alt ferdig') } })
+  Object.assign(stripe.paymentIntents, { retrieve: async () => ({ status: intent }), cancel: async (id: string) => stengt.push(id) })
+  const begge = { stripe_checkout_session_id: 'cs', stripe_payment_intent_id: 'pi' }
+
+  sjekk('påbegynt betaling kan prøves på nytt', !(await erBetaltHosStripe(begge)))
+  okt = 'complete'
+  sjekk('ferdig Stripe-side stopper en ny betaling', await erBetaltHosStripe(begge))
+  okt = 'expired'
+  intent = 'processing'
+  sjekk('kort under behandling stopper en ny betaling', await erBetaltHosStripe(begge))
+  Object.assign(stripe.paymentIntents, { retrieve: async () => { throw new Error('No such payment_intent') } })
+  sjekk('ukjent betaling hos Stripe stopper ingen', !(await erBetaltHosStripe(begge)))
+  await stengApneBetalinger(begge)
+  sjekk('den ene stenges selv om den andre er ferdig', stengt.join() === 'pi')
+  if (noekkel === undefined) delete process.env.STRIPE_SECRET_KEY
+  else process.env.STRIPE_SECRET_KEY = noekkel
+}
+
 async function fakturaTester() {
   process.env.SUPABASE_URL = 'http://localhost:9'
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'test'
@@ -1023,6 +1050,7 @@ async function fakturaTester() {
   }) as typeof fetch
 
   const { markerFakturaFeilet, settFakturaCheckoutSession } = await import('@/lib/payments')
+  await stripeTester()
 
   // «failed» kan betales paa nytt. Et sent avvist kort aapnet derfor en
   // kansellert faktura for betaling igjen.
@@ -1062,6 +1090,12 @@ async function fakturaTester() {
   const tilbudspris = beregnTilbud('Maler', stue('helsparkling'), 600, 25).prisKr
   const fraTilbud = fakturaBelop({ amount: tilbudspris, mva_sats: 25, mva_inkludert: false } as Parameters<typeof fakturaBelop>[0])
   sjekk('fakturaen krever samme sum som tilbudet', fraTilbud.total === 25593.75 && fraTilbud.total === beregnMva(tilbudspris, 25, false).total, String(fraTilbud.total))
+  // Uten dette tok fakturaen firmaets standardvalg, og kunden kunne faa en annen sum enn i tilbudet.
+  const { mvaInkludertITilbud } = await import('@/lib/fakturagrunnlag')
+  sjekk('fakturaen vet om mva ligger i tilbudsprisen',
+    mvaInkludertITilbud({ pris: 1000, mva: beregnMva(1000, 25, false) }) === false &&
+    mvaInkludertITilbud({ pris: 1000, mva: beregnMva(1000, 25, true) }) === true &&
+    mvaInkludertITilbud({ pris: 1000, mva: beregnMva(1000, 0, false) }) === false && mvaInkludertITilbud({ pris: 1000 }) === false)
   sjekk('forfallsdatoen flytter seg ikke', pdf.includes('15.1.2027'))
 }
 
@@ -1217,6 +1251,8 @@ function lenkeTester() {
   sjekk('angrefristen er 14 dager', angrefrist(new Date('2026-06-02T10:00:00Z')) === '2026-06-16')
   sjekk('angrefrist på helg og helligdag flyttes', angrefrist(new Date('2026-12-11T10:00:00Z')) === '2026-12-28')
   sjekk('angrefrist i påsken flyttes forbi 2. påskedag', angrefrist(new Date('2026-03-19T10:00:00Z')) === '2026-04-07')
+  sjekk('dager legges til over årsskiftet og sommertid', plussDager('2026-12-28', 14) === '2027-01-11' && plussDager('2026-03-28', 2) === '2026-03-30')
+  sjekk('bare ekte datoer godtas', erDato('2028-02-29') && ['2026-02-30', '2026-2-3', 'i morgen', '', null, 20260101].every((d) => !erDato(d)))
   sjekk('datoen er norsk like etter midnatt', norskDato(new Date('2026-06-01T22:30:00Z')) === '2026-06-02')
 
   const firma = { firmanavn: 'Prøvemaler', orgnr: null, adresse: 'Eksempelveien 1', telefon: '40000000', epost: 'x@example.com', mva_sats: 25, logo_url: null }
@@ -1239,7 +1275,7 @@ function lenkeTester() {
 lenkeTester()
 
 mvaTester().then(fakturaTester).then(oppdragTester).then(() => {
-  const ANTALL = 318
+  const ANTALL = 326
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })

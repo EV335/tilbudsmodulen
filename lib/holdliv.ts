@@ -18,7 +18,7 @@
 // Punkt 1 uten punkt 2 er derfor en halv løsning — den fjerner den vanligste
 // årsaken, og lar den stille feilmodusen stå igjen.
 
-import nodemailer from 'nodemailer'
+import { sendEpost } from '@/lib/sendEpost'
 import { lesTilgangsliste } from '@/lib/tilgang'
 import { appUrl } from '@/lib/env'
 
@@ -103,28 +103,8 @@ export async function sendNedevarsel(
     return { sendt: false, grunn: 'EMAIL_SERVER_HOST er ikke satt — kan ikke sende e-post.' }
   }
 
-  const transporter = nodemailer.createTransport({
-    host: process.env.EMAIL_SERVER_HOST,
-    port: Number(process.env.EMAIL_SERVER_PORT ?? 587),
-    auth: {
-      user: process.env.EMAIL_SERVER_USER,
-      pass: process.env.EMAIL_SERVER_PASSWORD,
-    },
-  })
-
-  try {
-    await transporter.sendMail({
-      from: process.env.EMAIL_FROM,
-      to: til,
-      subject: 'TilbudsMaskinen: databasen svarer ikke',
-      text: nedeMelding(sjekk),
-    })
-    return { sendt: true, til }
-  } catch (err) {
-    const grunn = err instanceof Error ? err.message : String(err)
-    console.error('Klarte ikke å sende nedevarsel:', grunn)
-    return { sendt: false, grunn }
-  }
+  const sendt = await sendEpost({ til, emne: 'TilbudsMaskinen: databasen svarer ikke', tekst: nedeMelding(sjekk) })
+  return sendt ? { sendt, til } : { sendt, grunn: 'E-posten kunne ikke sendes. Årsaken står i loggen.' }
 }
 
 // ---------------------------------------------------------------------------

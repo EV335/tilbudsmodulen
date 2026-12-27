@@ -43,6 +43,8 @@ async function behandleInvoiceBetalt(
   event: Stripe.Event,
   betalingsType: 'checkout' | 'payment_intent',
   alleredeSett: boolean,
+  // Det Stripe faktisk trakk, i øre. Null er bare teoretisk: da brukes fakturaens sum.
+  trukketOre: number | null,
   stripeCheckoutSessionId?: string,
   stripePaymentIntentId?: string
 ) {
@@ -54,7 +56,7 @@ async function behandleInvoiceBetalt(
   await lagreBetaling({
     invoiceId: faktura.id,
     userId: faktura.user_id,
-    amount: fakturaBelop(faktura).total,
+    amount: trukketOre === null ? fakturaBelop(faktura).total : trukketOre / 100,
     currency: faktura.currency,
     status: 'succeeded',
     paymentMethodType: betalingsType,
@@ -80,6 +82,15 @@ async function behandleInvoiceBetalt(
       )
     }
     return
+  }
+
+  // Pengene er trukket, saa «betalt» er sant uansett. Men haandverkeren tror
+  // fakturaen er annullert, og maa faa vite at kunden har penger til gode.
+  if (faktura.status === 'cancelled') {
+    console.error(
+      `VARSEL: faktura ${faktura.invoice_number} var kansellert da kunden betalte (Stripe-event ${event.id}). ` +
+        'Refunder ved behov.'
+    )
   }
 
   const betaltFaktura = await markerFakturaBetalt(faktura.id)
@@ -179,12 +190,12 @@ export async function POST(req: NextRequest) {
           )
           break
         }
-        await behandleInvoiceBetalt(session.metadata?.invoiceId, event, 'checkout', alleredeSett, session.id, undefined)
+        await behandleInvoiceBetalt(session.metadata?.invoiceId, event, 'checkout', alleredeSett, session.amount_total, session.id, undefined)
         break
       }
       case 'payment_intent.succeeded': {
         const paymentIntent = event.data.object as Stripe.PaymentIntent
-        await behandleInvoiceBetalt(paymentIntent.metadata?.invoiceId, event, 'payment_intent', alleredeSett, undefined, paymentIntent.id)
+        await behandleInvoiceBetalt(paymentIntent.metadata?.invoiceId, event, 'payment_intent', alleredeSett, paymentIntent.amount_received, undefined, paymentIntent.id)
         break
       }
       case 'payment_intent.payment_failed': {

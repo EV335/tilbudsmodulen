@@ -16,14 +16,19 @@ database, NextAuth med magic-link-innlogging, og Stripe for betaling.
   autentiseringen; siden er `noindex` og henter data fra
   `/api/public/invoices/[token]`, som kun returnerer et whitelistet utdrag av
   fakturaen — aldri hele raden.
+- `/tilbud/[token]` — **tilbudet slik kunden ser det**, med 3D av boligen.
+  Kunden kan spørre, be om endring, godta og angre
 
 **Beskyttede** (håndheves av `middleware.ts`):
-- `/calc` — post-login-siden, dit brukeren sendes etter innlogging
+- `/oversikt` — forsiden for den som er logget inn
+- `/calc` — lag et tilbud
 - `/historikk` — lagrede tilbud
 - `/historikk/invoices` — fakturaoversikt med statusfilter
 - `/historikk/invoices/ny` — opprett faktura (fritt beløp eller fra et tilbud)
 - `/historikk/invoices/[id]` — fakturadetalj, PDF, "send på nytt", betaling
 - `/kunder` — kunderegister (privat/bedrift)
+- `/historikk/etterkalkyle/[tilbudId]` — timene jobben faktisk tok
+- `/innstillinger/priser` — egne satser
 - `/innstillinger/firma` — firmanavn, logo, org.nr, adresse, kontonummer,
   betalingsfrist. `/innstillinger` redirecter hit.
 
@@ -33,17 +38,8 @@ sesjon server-side.
 
 ## Betaling
 
-To flyter, valgt automatisk ut fra kundetypen på fakturaen:
-- **Privat → Stripe Checkout.** Redirect til Stripes egen hostede side.
-- **Bedrift → Stripe Elements** (PaymentIntent) innebygd i appen.
-
-Beløpet slås **alltid** opp server-side fra `invoices`-raden — aldri fra
-klienten, heller ikke på de offentlige rutene. Betalingen bekreftes av
-`/api/webhooks/stripe`, som verifiserer Stripe-signaturen, er idempotent på
-`payments.stripe_event_id`, markerer fakturaen betalt, genererer PDF-en og
-sender den på e-post.
-
-Full oppskrift (env-vars, migrasjoner, Stripe CLI, kjente begrensninger):
+Kunden betaler til kontonummeret på fakturaen, eller med kort når Stripe har
+live-nøkler. Hvordan det virker, og hva som må gjøres først, står i
 [docs/payments-setup.md](docs/payments-setup.md).
 
 ## Database
@@ -61,10 +57,9 @@ kolonner — den fellen har utløst i praksis én gang.
 
 ## Deploy
 
-Skal andre enn deg bruke appen, må den ut av `localhost`.
-[docs/deploy.md](docs/deploy.md) er rekkefølgen: migrasjon først, så deploy, så
-`APP_URL`, så Stripe-webhooken — med full env-tabell og en sjekkliste å kjøre
-før noen inviteres inn.
+Merge til `master` legger ut. Miljøvariabler, tilgang og overvåking står i
+[docs/deploy.md](docs/deploy.md). Hvor prosjektet står, står i
+[CURRENT_TASK.md](CURRENT_TASK.md).
 
 ## Kom i gang
 
@@ -93,8 +88,7 @@ secreten fra Stripe-dashbordet.
 
 ## Merk
 
-- Kjør aldri `next build` mens dev-serveren kjører — de deler `.next` og det
-  korrupterer katalogen (sider henger på "Laster..." uten feil i loggen).
-  Stopp dev-serveren, slett `.next`, start på nytt.
-- Hemmeligheter hører kun hjemme i `.env.local` (gitignored). Både `.env.local`
-  og den punktumløse varianten `env.local` er ignorert.
+- Skal du bygge mens `npm run dev` kjører: `NEXT_DIST_DIR=.next-build npx next build`.
+  Uten den variabelen ødelegger bygget `.next` for dev-serveren.
+- `npm run typecheck` og `npm run test:pris` før du legger ut.
+- Hemmeligheter hører bare hjemme i `.env.local`. Alle `.env*`-filer er unntatt fra git.

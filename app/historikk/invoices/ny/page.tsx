@@ -1,14 +1,17 @@
 'use client'
 
 import { Suspense, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import type { Kunde } from '@/lib/payments'
+import type { Faktura, Kunde } from '@/lib/payments'
+import type { Firma } from '@/components/FirmaProvider'
 import type { LagretTilbud } from '@/lib/historikk'
 import { formatKr } from '@/lib/format'
 import { beregnMva } from '@/lib/mva'
 import { tilTall } from '@/lib/tall'
-import { beskrivelseFraTilbud } from '@/lib/fakturagrunnlag'
+import { beskrivelseFraTilbud, mvaInkludertITilbud } from '@/lib/fakturagrunnlag'
+import { feiltekst, hent, sendJson } from '@/lib/hent'
 import Textarea from '@/components/ui/Textarea'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
@@ -53,50 +56,41 @@ function NyFakturaInnhold() {
   // null = ikke valgt. Da foelger fakturaen tilbudet, eller firmaets standard.
   const [mvaValg, setMvaValg] = useState<boolean | null>(null)
   const [mvaStandard, setMvaStandard] = useState<boolean | null>(null)
-  const [status2, setStatus2] = useState<'idle' | 'oppretter' | 'feil'>('idle')
+  const [oppretter, setOppretter] = useState(false)
   const [feilmelding, setFeilmelding] = useState<string | null>(null)
 
   useEffect(() => {
     if (status !== 'authenticated') return
 
     // Firmaets mva-oppsett styrer om avkrysningen i det hele tatt vises.
-    fetch('/api/firma')
-      .then((res) => (res.ok ? res.json() : null))
+    hent<Firma | null>('/api/firma', '')
       .then((data) => {
         setMvaSats(Number(data?.mva_sats ?? 0))
         if (data) setMvaStandard(Boolean(data.mva_inkludert_standard))
       })
-      .catch(() => setMvaSats(0))
+      .catch(() => {})
 
-    fetch('/api/customers')
-      .then((res) => {
-        if (!res.ok) throw new Error('Henting av kunder feilet')
-        return res.json()
+    Promise.all([
+      hent<Kunde[]>('/api/customers', 'Klarte ikke å hente kundene. Last siden på nytt.'),
+      tilbudId ? hent<LagretTilbud>(`/api/tilbud/${tilbudId}`, 'Klarte ikke å hente tilbudet. Last siden på nytt.') : null,
+    ])
+      .then(([alle, fra]) => {
+        setKunder(alle)
+        setTilbud(fra)
+        if (fra) setBeskrivelse(beskrivelseFraTilbud(fra))
+        // Bare når det ikke er tvil. Her sto alltid den nyeste kunden valgt, og
+        // en faktura til feil person var ett tastetrykk unna.
+        const navn = fra?.input.kundenavn?.trim().toLowerCase()
+        const treff = navn ? alle.filter((k) => k.navn.trim().toLowerCase() === navn) : []
+        if (treff.length === 1) setCustomerId(treff[0].id)
+        else if (alle.length === 1 && !navn) setCustomerId(alle[0].id)
       })
-      .then((data: Kunde[]) => {
-        setKunder(data)
-        if (data.length > 0) setCustomerId(data[0].id)
-      })
-      .catch(() => {
-        setFeilmelding('Klarte ikke å hente kundene. Last siden på nytt.')
-      })
-
-    if (tilbudId) {
-      // Hentet tidligere HELE tilbudshistorikken og fant ett element med
-      // .find() på klienten — all annen data ble lastet ned til ingen nytte.
-      fetch(`/api/tilbud/${tilbudId}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: LagretTilbud | null) => {
-          setTilbud(data)
-          if (data) setBeskrivelse(beskrivelseFraTilbud(data))
-        })
-        .catch(() => setTilbud(null))
-    }
+      .catch((err) => setFeilmelding(feiltekst(err)))
   }, [status, tilbudId])
 
   // Tilbudet kunden sa ja til, bestemmer om mva alt ligger i beloepet.
   const tilbudMva = tilbud?.resultat.mva
-  const tilbudInkludert = tilbudMva && tilbudMva.sats > 0 ? tilbudMva.total === tilbud?.resultat.pris : null
+  const tilbudInkludert = tilbud ? mvaInkludertITilbud(tilbud.resultat) : null
   const mvaInkludert = mvaValg ?? tilbudInkludert ?? mvaStandard ?? false
   const andelProsent = tilTall(andel)
   const delbetaling = Boolean(tilbudId) && andelProsent !== 100
@@ -111,7 +105,7 @@ function NyFakturaInnhold() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!customerId) {
-      setFeilmelding('Velg en kunde (eller opprett en først i kunderegisteret).')
+      setFeilmelding('Velg hvilken kunde fakturaen skal til.')
       return
     }
 
@@ -130,13 +124,13 @@ function NyFakturaInnhold() {
       return
     }
 
-    setStatus2('oppretter')
+    setOppretter(true)
     setFeilmelding(null)
     try {
-      const res = await fetch('/api/invoices', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const faktura = await sendJson<Faktura>(
+        '/api/invoices',
+        'POST',
+        {
           customerId,
           tilbudId: tilbudId || undefined,
           amount: belop ?? undefined,
@@ -144,16 +138,16 @@ function NyFakturaInnhold() {
           beskrivelse,
           utfort,
           andelProsent: tilbudId ? andelProsent : undefined,
-          // Utelatt naar oppsettet ikke er hentet: da bruker serveren firmaets eget.
-          mvaInkludert: mvaValg ?? tilbudInkludert ?? mvaStandard ?? undefined,
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Klarte ikke å opprette faktura.')
-      router.push(`/historikk/invoices/${data.id}`)
+          // Utelatt når brukeren ikke har valgt selv: da bruker serveren
+          // tilbudet, eller firmaets standard. Samme rekkefølge som over.
+          mvaInkludert: mvaValg ?? undefined,
+        },
+        'Klarte ikke å opprette fakturaen.'
+      )
+      router.push(`/historikk/invoices/${faktura.id}`)
     } catch (err) {
-      setFeilmelding(err instanceof Error ? err.message : 'Noe gikk galt.')
-      setStatus2('feil')
+      setFeilmelding(feiltekst(err))
+      setOppretter(false)
     }
   }
 
@@ -209,8 +203,21 @@ function NyFakturaInnhold() {
           label="Kunde"
           value={customerId}
           onChange={(e) => setCustomerId(e.target.value)}
-          options={(kunder ?? []).map((k) => ({ value: k.id, label: `${k.navn} (${k.type === 'bedrift' ? 'Bedrift' : 'Privat'})` }))}
+          options={[
+            { value: '', label: 'Velg kunde' },
+            ...(kunder ?? []).map((k) => ({ value: k.id, label: `${k.navn} (${k.type === 'bedrift' ? 'Bedrift' : 'Privat'})` })),
+          ]}
         />
+
+        {tilbud?.input.kundenavn && !customerId && kunder && kunder.length > 0 && (
+          <p className="text-sm text-black/70">
+            Tilbudet gjelder {tilbud.input.kundenavn}. Står ikke kunden i lista?{' '}
+            <Link href="/kunder" className="font-medium underline">
+              Legg til kunden først
+            </Link>
+            .
+          </p>
+        )}
 
         {!tilbudId && (
           <TallInput
@@ -297,8 +304,8 @@ function NyFakturaInnhold() {
           </div>
         )}
 
-        <Button type="submit" fullWidth disabled={status2 === 'oppretter' || !kunder || kunder.length === 0}>
-          {status2 === 'oppretter' ? 'Oppretter...' : 'Opprett faktura'}
+        <Button type="submit" fullWidth disabled={oppretter || !kunder || kunder.length === 0}>
+          {oppretter ? 'Oppretter...' : 'Opprett faktura'}
         </Button>
       </Card>
     </Section>

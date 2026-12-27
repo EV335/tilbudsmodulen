@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { erVaatrom } from '@/lib/mengde'
 import { storsteFirkant, type Punkt } from '@/lib/plan3d'
 
 export type Stoff = 'tre' | 'hvit' | 'tekstil' | 'sofa' | 'pute' | 'teppe' | 'sengetoy' | 'mork' | 'gronn' | 'glass'
@@ -100,8 +101,6 @@ function trapp(L: number, B: number): Del[] {
   const d = Math.min(0.27, (L - 0.3) / trinn)
   return Array.from({ length: trinn }, (_, i) => boks('tre', d, 0.12 * (i + 1), b, -L / 2 + 0.15 + d * (i + 0.5), 0, -B / 2 + b / 2 + 0.02, 0.01))
 }
-
-export const erVaatrom = (navn: string) => /^(bad|wc|vask|dusj|toalett)/i.test(navn)
 
 /**
  * Moebler ut fra romnavnet. Bare pynt: tegningen sier ikke hvor noe staar, og

@@ -17,7 +17,7 @@ function isDate(value: unknown): boolean {
   )
 }
 
-export function format<T>(obj: Record<string, any>): T {
+function format<T>(obj: Record<string, any>): T {
   for (const [key, value] of Object.entries(obj)) {
     if (value === null) {
       delete obj[key]

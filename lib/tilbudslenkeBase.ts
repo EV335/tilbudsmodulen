@@ -2,10 +2,10 @@
 import { supabase } from '@/lib/supabase'
 import { appUrl } from '@/lib/env'
 import { erUuid } from '@/lib/uuid'
+import { norskDato } from '@/lib/dato'
 import {
   angrefrist,
   gyldigTil,
-  norskDato,
   type LenkeInfo,
   type LenkeInnhold,
   type Melding,

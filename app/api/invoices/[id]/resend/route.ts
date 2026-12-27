@@ -33,18 +33,10 @@ export async function POST(_req: Request, { params }: { params: { id: string } }
 
     const { pdfUrl, epost } = await genererLagreOgSendFaktura(faktura)
 
-    // PDF-en er laget og lagret uansett, så pdfUrl blir med i begge svarene.
-    // Men gikk ikke e-posten, skal ruten IKKE svare ok: dette er den manuelle
+    // PDF-en er laget og lagret uansett, så den blir med i svaret. Gikk ikke
+    // e-posten, står grunnen i `feil`, og siden viser den: dette er den manuelle
     // utveien håndverkeren bruker nettopp fordi kunden ikke fikk fakturaen.
-    // Et falskt «Sendt på nytt» her er verre enn ingen knapp i det hele tatt.
-    if (!epost.sendt) {
-      return NextResponse.json(
-        { error: epost.grunn, pdfUrl },
-        { status: epost.kanProeveIgjen ? 502 : 400 }
-      )
-    }
-
-    return NextResponse.json({ ok: true, pdfUrl })
+    return NextResponse.json({ pdfUrl, feil: epost.sendt ? null : epost.grunn })
   } catch (err) {
     console.error('Feil i POST /api/invoices/[id]/resend:', err)
     return NextResponse.json({ error: 'Klarte ikke å sende faktura på nytt.' }, { status: 500 })

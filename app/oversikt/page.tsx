@@ -26,6 +26,7 @@ import {
 } from '@/lib/etterkalkyle'
 import { formatKr, formatDato, formatMaaned, maanedNokkel } from '@/lib/format'
 import { leggTilbudIOkt } from '@/lib/tilbudsokt'
+import { feiltekst, hent } from '@/lib/hent'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
 import Button from '@/components/ui/Button'
@@ -50,30 +51,33 @@ export default function OversiktPage() {
 
     // Tilbud og fakturaer bærer siden — feiler en av dem, er det ingen oversikt
     // å vise, og da skal brukeren få vite det.
-    Promise.all([hentJson('/api/tilbud'), hentJson('/api/invoices')])
+    Promise.all([
+      hent<LagretTilbud[]>('/api/tilbud', 'Klarte ikke å hente oversikten.'),
+      hent<Faktura[]>('/api/invoices', 'Klarte ikke å hente oversikten.'),
+    ])
       .then(([t, f]) => {
         if (!aktiv) return
-        setTilbud(t as LagretTilbud[])
-        setFakturaer(f as Faktura[])
+        setTilbud(t)
+        setFakturaer(f)
       })
-      .catch(() => {
-        if (aktiv) setFeil('Klarte ikke å hente oversikten.')
+      .catch((err) => {
+        if (aktiv) setFeil(feiltekst(err))
       })
 
     // Etterkalkyler og satser er tillegg, og hentes bevisst hver for seg uten å
     // velte siden: er migrasjonen for etterkalkyle ikke kjørt, skal nøkkeltallene
     // og fakturaene fortsatt stå. Samme valg som i historikken og på satssiden.
-    hentJson('/api/etterkalkyle')
+    hent<Etterkalkyle[]>('/api/etterkalkyle', '')
       .then((data) => {
-        if (aktiv) setEtterkalkyler((data as Etterkalkyle[]) ?? [])
+        if (aktiv) setEtterkalkyler(data)
       })
       .catch(() => {
         /* uten registrerte timer er resten av siden fortsatt brukbar */
       })
 
-    hentJson('/api/priser')
+    hent<Prissatser>('/api/priser', '')
       .then((data) => {
-        if (aktiv) setSatser((data as Prissatser) ?? {})
+        if (aktiv) setSatser(data)
       })
       .catch(() => {
         /* uten egne satser måles treffsikkerheten mot standardsatsene */
@@ -304,7 +308,7 @@ export default function OversiktPage() {
 
             {maaneder.length === 0 ? (
               <p className="text-black/60">
-                Ingen førte timer ennå. Åpne en jobb i historikken og trykk «Før timer». Etter{' '}
+                Ingen førte timer ennå. Gå til «Mine tilbud» og trykk «Før timer». Etter{' '}
                 {MIN_JOBBER_FOR_FORSLAG} jobber begynner appen å foreslå satser som er dine, ikke
                 bokas.
               </p>
@@ -375,12 +379,6 @@ interface Gjoremaal {
   lenketekst: string
   /** Haster — vises rødt, og legges inn først. */
   hast: boolean
-}
-
-async function hentJson(url: string): Promise<unknown> {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`Henting av ${url} feilet`)
-  return res.json()
 }
 
 function summer(tall: number[]): number {

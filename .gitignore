@@ -11,9 +11,9 @@
 /build
 
 # env files
-.env
-.env.local
-.env*.local
+# Alt som begynner med .env, også sikkerhetskopien nyttprosjekt lager.
+.env*
+!.env.local.example
 env.local
 
 # misc

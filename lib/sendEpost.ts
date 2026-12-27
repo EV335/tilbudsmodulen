@@ -1,12 +1,14 @@
-// Server-only. Samme SMTP-oppsett som innlogging og faktura.
+// Server-only. All e-post appen selv skriver gaar gjennom denne. Innloggingen
+// har sin egen (lib/auth.ts), fordi NextAuth eier den.
 import nodemailer from 'nodemailer'
 
-/** Kaster aldri. Kunden har alt svart naar e-posten sendes, og svaret skal staa. */
+/** Kaster aldri. Det e-posten handler om har alt skjedd, og svaret skal staa. */
 export async function sendEpost(o: {
   til: string
   emne: string
   tekst: string
   svarTil?: string | null
+  vedlegg?: { filename: string; content: Buffer; contentType: string }[]
 }): Promise<boolean> {
   try {
     await nodemailer
@@ -22,6 +24,7 @@ export async function sendEpost(o: {
         to: o.til,
         subject: o.emne,
         text: o.tekst,
+        attachments: o.vedlegg,
         ...(o.svarTil ? { replyTo: o.svarTil } : {}),
       })
     return true

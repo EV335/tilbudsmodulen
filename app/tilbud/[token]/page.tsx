@@ -6,6 +6,7 @@ import type { OffentligTilbud } from '@/lib/tilbudslenke'
 import { angrerettTekst, angreskjema, MAKS_MELDING, visDato } from '@/lib/tilbudslenke'
 import { formatDato, formatDatoTid, formatKr, formatTall } from '@/lib/format'
 import { lastNedTilbudPdf } from '@/lib/lastNedPdf'
+import { feiltekst, hent, HentFeil, sendJson } from '@/lib/hent'
 import Boligvisning from '@/components/Boligvisning'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
@@ -18,36 +19,28 @@ type Svar = { ok: true; data: OffentligTilbud } | { ok: false; feil: string }
 export default function KundensTilbud() {
   const { token } = useParams<{ token: string }>()
   const [tilbud, setTilbud] = useState<OffentligTilbud | null>(null)
-  const [feil, setFeil] = useState<string | null>(null)
+  const [feil, setFeil] = useState<HentFeil | null>(null)
   const meldt = useRef(false)
   const [fargeonske, setFargeonske] = useState<{ tekst: string } | null>(null)
 
   async function send(body: Record<string, unknown>): Promise<Svar> {
     try {
-      const res = await fetch(`/api/public/tilbud/${token}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json()
-      return res.ok ? { ok: true, data } : { ok: false, feil: data.error }
-    } catch {
-      return { ok: false, feil: 'Fikk ikke kontakt. Sjekk nettet og prøv igjen.' }
+      return { ok: true, data: await sendJson(`/api/public/tilbud/${token}`, 'POST', body, 'Noe gikk galt. Prøv igjen.') }
+    } catch (err) {
+      return { ok: false, feil: feiltekst(err) }
     }
   }
 
   useEffect(() => {
-    fetch(`/api/public/tilbud/${token}`, { cache: 'no-store' })
-      .then(async (res) => {
-        if (res.status === 404) throw new Error('Tilbudet finnes ikke lenger, eller lenken er ikke hel.')
-        if (!res.ok) throw new Error('Klarte ikke å hente tilbudet. Prøv igjen om litt.')
-        setTilbud(await res.json())
+    hent<OffentligTilbud>(`/api/public/tilbud/${token}`, 'Klarte ikke å hente tilbudet. Prøv igjen om litt.')
+      .then((data) => {
+        setTilbud(data)
         if (!meldt.current) {
           meldt.current = true
           void send({ handling: 'apnet' })
         }
       })
-      .catch((e: Error) => setFeil(e.message))
+      .catch(setFeil)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
@@ -56,8 +49,12 @@ export default function KundensTilbud() {
       <Section spacing="none" className="py-16 text-center">
         {feil ? (
           <>
-            <h1 className="mb-4 text-2xl font-black">Fant ikke tilbudet</h1>
-            <p className="text-white/70">{feil}</p>
+            <h1 className="mb-4 text-2xl font-black">
+              {feil.status === 404 ? 'Fant ikke tilbudet' : 'Fikk ikke hentet tilbudet'}
+            </h1>
+            <p className="text-white/70">
+              {feil.status === 404 ? 'Det finnes ikke lenger, eller lenken er ikke hel.' : feil.message}
+            </p>
           </>
         ) : (
           <p className="text-white/70">Henter tilbudet ...</p>

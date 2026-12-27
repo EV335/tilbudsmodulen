@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { loadStripe, Stripe } from '@stripe/stripe-js'
 import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js'
 import Button from '@/components/ui/Button'
+import { feiltekst, sendJson } from '@/lib/hent'
 
 const publishableKey = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
 let stripePromise: Promise<Stripe | null> | null = null
@@ -110,19 +111,9 @@ export default function PaymentIntentForm({ invoiceId, token, onSuccess }: Payme
     startetRef.current = true
 
     const url = token ? '/api/public/payments/create-payment-intent' : '/api/payments/create-payment-intent'
-    fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(token ? { token } : { invoiceId }),
-    })
-      .then(async (res) => {
-        const data = await res.json()
-        if (!res.ok) throw new Error(data.error || 'Klarte ikke å starte betaling.')
-        setClientSecret(data.clientSecret)
-      })
-      .catch((err) => {
-        setFeil(err instanceof Error ? err.message : 'Noe gikk galt.')
-      })
+    sendJson<{ clientSecret: string }>(url, 'POST', token ? { token } : { invoiceId }, 'Klarte ikke å starte betaling.')
+      .then((svar) => setClientSecret(svar.clientSecret))
+      .catch((err) => setFeil(feiltekst(err)))
   }, [invoiceId, token])
 
   if (!stripePromise) {

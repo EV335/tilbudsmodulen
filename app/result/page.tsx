@@ -3,31 +3,16 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import ResultCard from '@/components/ResultCard'
-import { TilbudInput, TilbudResult } from '@/lib/ai'
 import Section from '@/components/ui/Section'
 import Button from '@/components/ui/Button'
-import { lesTilbudFraOkt, fjernTilbudFraOkt } from '@/lib/tilbudsokt'
-
-interface Lagret {
-  id?: string
-  input: TilbudInput
-  resultat: TilbudResult
-}
+import { lesTilbudFraOkt, type OktensTilbud } from '@/lib/tilbudsokt'
 
 export default function ResultPage() {
-  const [data, setData] = useState<Lagret | null>(null)
+  const [data, setData] = useState<OktensTilbud | null>(null)
   const [klar, setKlar] = useState(false)
 
   useEffect(() => {
-    const raw = lesTilbudFraOkt()
-    if (raw) {
-      try {
-        setData(JSON.parse(raw))
-      } catch {
-        // Ødelagt/utdatert innhold i sessionStorage skal ikke gi hvit skjerm.
-        fjernTilbudFraOkt()
-      }
-    }
+    setData(lesTilbudFraOkt())
     setKlar(true)
   }, [])
 

@@ -77,7 +77,7 @@ interface LinjeSkjema {
 let teller = 0
 
 /** Standardverdier fra firmaet, slik at timeprisen ikke skrives inn på nytt hver gang. */
-export interface Standardverdier {
+interface Standardverdier {
   timepris?: number | null
   marginProsent?: number | null
   fag?: string | null
@@ -752,6 +752,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
 
       <Input
         id="kundenavn"
+        maxLength={120}
         label="Kundenavn (valgfritt)"
         type="text"
         value={kundenavn}
@@ -784,6 +785,7 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
 
       <Textarea
         id="beskrivelse"
+        maxLength={5000}
         label="Beskrivelse (valgfritt)"
         value={beskrivelse}
         onChange={(e) => setBeskrivelse(e.target.value)}

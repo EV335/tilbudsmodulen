@@ -23,7 +23,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     if (!body.type || (body.type !== 'privat' && body.type !== 'bedrift')) {
       return NextResponse.json({ error: 'type må være "privat" eller "bedrift".' }, { status: 400 })
     }
-    if (!body.navn) {
+    const navn = body.navn?.trim()
+    if (!navn) {
       return NextResponse.json({ error: 'Navn er påkrevd.' }, { status: 400 })
     }
 
@@ -38,7 +39,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
     const oppdatert = await oppdaterKunde(session.user.id, params.id, {
       type: body.type,
-      navn: body.navn,
+      navn,
       epost,
       telefon: body.telefon,
       adresse: body.adresse,

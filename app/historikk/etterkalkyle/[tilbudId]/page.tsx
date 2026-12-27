@@ -5,13 +5,13 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useSession } from 'next-auth/react'
 import { LagretTilbud } from '@/lib/historikk'
-import { avvikProsent, fordelTimer, linjerFraResultat, type EtterkalkyleLinje } from '@/lib/etterkalkyle'
+import { avvikProsent, fordelTimer, linjerFraResultat, type Etterkalkyle, type EtterkalkyleLinje } from '@/lib/etterkalkyle'
 import { enhetFlertallFor, finnOperasjon, omfangTekst } from '@/lib/priser'
 import { formatKr, formatDato } from '@/lib/format'
 import { tilTall, tilTimer, tilFeltTekst } from '@/lib/tall'
+import { feiltekst, hent, HentFeil, sendJson } from '@/lib/hent'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
-import Input from '@/components/ui/Input'
 import TallInput from '@/components/ui/TallInput'
 import Textarea from '@/components/ui/Textarea'
 import Button from '@/components/ui/Button'
@@ -27,17 +27,21 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
   const [lagrer, setLagrer] = useState(false)
   const [feil, setFeil] = useState<string | null>(null)
   const [laster, setLaster] = useState(true)
+  const [hentefeil, setHentefeil] = useState<string | null>(null)
 
   useEffect(() => {
     if (status !== 'authenticated') return
 
     Promise.all([
-      fetch(`/api/tilbud/${params.tilbudId}`).then((res) => (res.ok ? res.json() : null)),
-      fetch('/api/etterkalkyle').then((res) => (res.ok ? res.json() : [])),
+      hent<LagretTilbud>(`/api/tilbud/${params.tilbudId}`, 'Klarte ikke å hente jobben.').catch((err: HentFeil) => {
+        if (err.status === 404) return null
+        throw err
+      }),
+      hent<Etterkalkyle[]>('/api/etterkalkyle', 'Klarte ikke å hente timene du har ført.'),
     ])
       .then(([lagret, alle]) => {
         setTilbud(lagret)
-        const min = (alle ?? []).find((e: { tilbudId: string }) => e.tilbudId === params.tilbudId)
+        const min = alle.find((e) => e.tilbudId === params.tilbudId)
         if (min) {
           setRegistrert(true)
           setTimer(tilFeltTekst(min.faktiskeTimer))
@@ -45,7 +49,7 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
           setNotat(min.notat ?? '')
         }
       })
-      .catch(() => setFeil('Klarte ikke å hente jobben.'))
+      .catch((err) => setHentefeil(feiltekst(err)))
       .finally(() => setLaster(false))
   }, [status, params.tilbudId])
 
@@ -74,26 +78,22 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
 
   async function lagre(e: React.FormEvent) {
     e.preventDefault()
+    if (material.trim() && (faktiskMaterial === null || faktiskMaterial < 0)) {
+      setFeil('Materialkostnaden må være et tall, for eksempel 2500.')
+      return
+    }
     setLagrer(true)
     setFeil(null)
     try {
-      const res = await fetch('/api/etterkalkyle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          tilbudId: params.tilbudId,
-          faktiskeTimer,
-          faktiskMaterialKr: faktiskMaterial,
-          notat,
-        }),
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        throw new Error(data.error || 'Lagring feilet.')
-      }
+      await sendJson(
+        '/api/etterkalkyle',
+        'POST',
+        { tilbudId: params.tilbudId, faktiskeTimer, faktiskMaterialKr: faktiskMaterial, notat },
+        'Klarte ikke å lagre timene.'
+      )
       router.push('/historikk')
     } catch (err) {
-      setFeil(err instanceof Error ? err.message : 'Noe gikk galt.')
+      setFeil(feiltekst(err))
     } finally {
       setLagrer(false)
     }
@@ -104,11 +104,10 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
     setLagrer(true)
     setFeil(null)
     try {
-      const res = await fetch(`/api/etterkalkyle/${params.tilbudId}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('Sletting feilet.')
+      await hent(`/api/etterkalkyle/${params.tilbudId}`, 'Klarte ikke å slette registreringen.', { method: 'DELETE' })
       router.push('/historikk')
-    } catch {
-      setFeil('Klarte ikke å slette registreringen.')
+    } catch (err) {
+      setFeil(feiltekst(err))
       setLagrer(false)
     }
   }
@@ -135,8 +134,8 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
   if (!tilbud) {
     return (
       <Section size="sm" spacing="roomy">
-        <h1 className="text-2xl font-black mb-4">Fant ikke jobben</h1>
-        <p className="text-white/70 mb-8">Tilbudet finnes ikke, eller det er slettet.</p>
+        <h1 className="text-2xl font-black mb-4">{hentefeil ? 'Fikk ikke hentet jobben' : 'Fant ikke jobben'}</h1>
+        <p className="text-white/70 mb-8">{hentefeil ?? 'Tilbudet finnes ikke, eller det er slettet.'}</p>
         <Button href="/historikk" size="md">
           Til historikk
         </Button>
@@ -147,7 +146,7 @@ export default function EtterkalkylePage({ params }: { params: { tilbudId: strin
   return (
     <Section size="sm">
       <Link href="/historikk" className="text-white/60 hover:text-white text-sm font-medium">
-        ← Historikk
+        ← Mine tilbud
       </Link>
 
       <h1 className="text-3xl md:text-4xl font-black mt-4 mb-2">Etterkalkyle</h1>

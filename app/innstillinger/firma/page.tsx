@@ -9,6 +9,8 @@ import TallInput from '@/components/ui/TallInput'
 import Button from '@/components/ui/Button'
 import Checkbox from '@/components/ui/Checkbox'
 import Select from '@/components/ui/Select'
+import { useSettFirma, type Firma } from '@/components/FirmaProvider'
+import { feiltekst, hent, sendJson } from '@/lib/hent'
 import { tilTall, tilTallIOmraade, tilFeltTekst } from '@/lib/tall'
 import { FAG, FAGNAVN, hentFag, marginSomPaaslag } from '@/lib/priser'
 
@@ -19,20 +21,27 @@ const FAG_OPTIONS = [
   ...FAGNAVN.map((navn) => ({ value: navn, label: FAG[navn].navn })),
 ]
 
-interface Firma {
-  firmanavn: string
-  orgnr?: string | null
-  adresse?: string | null
-  telefon?: string | null
-  epost?: string | null
-  logo_url?: string | null
-  bankkonto?: string | null
-  betalingsbetingelser_dager?: number | null
-  mva_sats?: number | null
-  mva_inkludert_standard?: boolean | null
-  standard_timepris?: number | null
-  standard_margin_prosent?: number | null
-  standard_fag?: string | null
+/**
+ * Logoen gjøres om til en liten PNG før den sendes. Da virker alle bilder
+ * telefonen kan vise, og ingen er for store.
+ */
+async function tilLogo(fil: File): Promise<string> {
+  const adresse = URL.createObjectURL(fil)
+  try {
+    const bilde = new Image()
+    bilde.src = adresse
+    await bilde.decode()
+    // En SVG uten størrelse ville blitt en tom logo.
+    if (!bilde.naturalWidth || !bilde.naturalHeight) throw new Error('Bildet har ingen størrelse')
+    const skala = Math.min(1, 600 / Math.max(bilde.naturalWidth, bilde.naturalHeight))
+    const lerret = document.createElement('canvas')
+    lerret.width = Math.max(1, Math.round(bilde.naturalWidth * skala))
+    lerret.height = Math.max(1, Math.round(bilde.naturalHeight * skala))
+    lerret.getContext('2d')!.drawImage(bilde, 0, 0, lerret.width, lerret.height)
+    return lerret.toDataURL('image/png')
+  } finally {
+    URL.revokeObjectURL(adresse)
+  }
 }
 
 export default function InnstillingerFirmaPage() {
@@ -51,9 +60,13 @@ export default function InnstillingerFirmaPage() {
   const [standardMargin, setStandardMargin] = useState('')
   const [standardFag, setStandardFag] = useState('')
   const [logoDataUrl, setLogoDataUrl] = useState<string | undefined>(undefined)
+  const [logofeil, setLogofeil] = useState<string | null>(null)
   const [eksisterendeLogoUrl, setEksisterendeLogoUrl] = useState<string | null>(null)
   const [lasterInn, setLasterInn] = useState(true)
-  const [lagrerStatus, setLagrerStatus] = useState<'idle' | 'lagrer' | 'lagret' | 'feil'>('idle')
+  const [hentefeil, setHentefeil] = useState<string | null>(null)
+  const [lagrerStatus, setLagrerStatus] = useState<'idle' | 'lagrer' | 'lagret'>('idle')
+  const [feil, setFeil] = useState<string | null>(null)
+  const settFirma = useSettFirma()
 
   useEffect(() => {
     if (status === 'loading') return
@@ -63,9 +76,8 @@ export default function InnstillingerFirmaPage() {
       return
     }
 
-    fetch('/api/firma')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: Firma | null) => {
+    hent<Firma | null>('/api/firma', 'Klarte ikke å hente firmaopplysningene.')
+      .then((data) => {
         if (data) {
           setFirmanavn(data.firmanavn ?? '')
           setOrgnr(data.orgnr ?? '')
@@ -92,25 +104,51 @@ export default function InnstillingerFirmaPage() {
           setEksisterendeLogoUrl(data.logo_url ?? null)
         }
       })
+      // Aldri et tomt skjema her: lagres det, slettes org.nr, adresse og kontonummer.
+      .catch((err) => setHentefeil(feiltekst(err)))
       .finally(() => setLasterInn(false))
   }, [status])
 
-  function handleLogoChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleLogoChange(e: React.ChangeEvent<HTMLInputElement>) {
     const fil = e.target.files?.[0]
     if (!fil) return
-    const reader = new FileReader()
-    reader.onload = () => setLogoDataUrl(reader.result as string)
-    reader.readAsDataURL(fil)
+    try {
+      setLogoDataUrl(await tilLogo(fil))
+      setLogofeil(null)
+    } catch {
+      setLogoDataUrl(undefined)
+      setLogofeil('Klarte ikke å åpne logoen. Prøv et bilde i PNG eller JPG.')
+    }
   }
 
   async function handleLagre(e: React.FormEvent) {
     e.preventDefault()
+
+    // Et tall vi ikke forstår, skal aldri bli til 0 eller «ikke bestemt» i det
+    // stille. Uforstått mva-sats ga fakturaer uten mva.
+    const frist = tilTallIOmraade(betalingsbetingelserDager, 1, 365)
+    const sats = mvaRegistrert ? tilTallIOmraade(mvaSats, 1, 100) : 0
+    const timepris = tilTallIOmraade(standardTimepris, 1, 99_999)
+    const margin = tilTallIOmraade(standardMargin, 0, 99)
+    const ugyldig =
+      frist === null
+        ? 'Betalingsfristen må være mellom 1 og 365 dager.'
+        : standardTimepris.trim() && timepris === null
+          ? 'Timeprisen må være et tall, for eksempel 750.'
+          : standardMargin.trim() && margin === null
+            ? 'Marginen må være mellom 0 og 99 prosent.'
+            : sats === null
+              ? 'Skriv mva-satsen i prosent, for eksempel 25.'
+              : null
+    setFeil(ugyldig)
+    if (ugyldig) return
+
     setLagrerStatus('lagrer')
     try {
-      const res = await fetch('/api/firma', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const lagret = await sendJson<Firma>(
+        '/api/firma',
+        'POST',
+        {
           firmanavn,
           orgnr,
           adresse,
@@ -118,21 +156,25 @@ export default function InnstillingerFirmaPage() {
           epost,
           logoDataUrl,
           bankkonto,
-          betalingsbetingelserDager: tilTallIOmraade(betalingsbetingelserDager, 1, 365) ?? 14,
-          mvaSats: mvaRegistrert ? tilTall(mvaSats) ?? 0 : 0,
+          betalingsbetingelserDager: frist,
+          mvaSats: sats,
           mvaInkludertStandard,
           // null og ikke 0 for tomme felter: 0 er en timepris, «ikke bestemt» er
           // ingen verdi. API-et vokter grensene på nytt uansett.
-          standardTimepris: tilTall(standardTimepris),
-          standardMarginProsent: tilTall(standardMargin),
+          standardTimepris: timepris,
+          standardMarginProsent: margin,
           standardFag: standardFag || null,
-        }),
-      })
-      if (!res.ok) throw new Error('Lagring feilet')
+        },
+        'Klarte ikke å lagre. Prøv igjen.'
+      )
+      settFirma(lagret)
+      setLogoDataUrl(undefined)
+      setEksisterendeLogoUrl(lagret.logo_url ?? null)
       setLagrerStatus('lagret')
       setTimeout(() => setLagrerStatus('idle'), 2500)
-    } catch {
-      setLagrerStatus('feil')
+    } catch (err) {
+      setFeil(feiltekst(err))
+      setLagrerStatus('idle')
     }
   }
 
@@ -151,6 +193,18 @@ export default function InnstillingerFirmaPage() {
         <p className="text-white/70 mb-8">Firmaoppsett krever innlogging.</p>
         <Button href="/logg-inn" size="md">
           Logg inn
+        </Button>
+      </Section>
+    )
+  }
+
+  if (hentefeil) {
+    return (
+      <Section spacing="none" className="py-16 text-center">
+        <h1 className="text-2xl font-black mb-4">Mitt firma</h1>
+        <p className="text-white/70 mb-8">{hentefeil}</p>
+        <Button size="md" onClick={() => window.location.reload()}>
+          Prøv igjen
         </Button>
       </Section>
     )
@@ -215,6 +269,7 @@ export default function InnstillingerFirmaPage() {
 
         <div>
           <Input id="logo" label="Logo (valgfritt)" type="file" accept="image/*" onChange={handleLogoChange} className="text-base" />
+          <div role="alert">{logofeil && <p className="mt-2 text-red-700 font-medium">{logofeil}</p>}</div>
           {visLogo && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={visLogo} alt="Firmalogo" className="mt-4 h-16 object-contain" />
@@ -250,9 +305,7 @@ export default function InnstillingerFirmaPage() {
             Standard for nye tilbud
           </div>
           <p className="text-sm text-black/60">
-            Timeprisen din er den samme hver gang, men skjemaet startet likevel tomt og
-            krevde at den ble tastet inn på nytt for hvert eneste tilbud. Setter du den
-            her, står den ferdig utfylt. Alt kan fortsatt overstyres per tilbud.
+            Dette står ferdig utfylt når du lager et nytt tilbud. Du kan endre det i hvert tilbud.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -262,7 +315,7 @@ export default function InnstillingerFirmaPage() {
               value={standardTimepris}
               onChange={(e) => setStandardTimepris(e.target.value)}
               placeholder="f.eks. 750"
-              hint="Tomt felt = skjemaet starter tomt, som før."
+              hint="La stå tomt for å skrive den hver gang."
             />
 
             <div>
@@ -272,7 +325,7 @@ export default function InnstillingerFirmaPage() {
                 value={standardMargin}
                 onChange={(e) => setStandardMargin(e.target.value)}
                 placeholder={`f.eks. ${hentFag(standardFag || 'Maler').marginProsent}`}
-                hint="Tomt felt = fagets egen standardmargin."
+                hint="La stå tomt for å bruke fagets vanlige margin."
               />
               {(tilTall(standardMargin) ?? -1) > 0 && (tilTall(standardMargin) ?? -1) < 100 && (
                 <p className="mt-2 text-sm text-black/60">
@@ -334,7 +387,7 @@ export default function InnstillingerFirmaPage() {
         </Button>
 
         {lagrerStatus === 'lagret' && <p className="text-green-700 font-medium">Firmaopplysninger lagret.</p>}
-        {lagrerStatus === 'feil' && <p className="text-red-700 font-medium">Klarte ikke å lagre. Prøv igjen.</p>}
+        <div role="alert">{feil && <p className="text-red-700 font-medium">{feil}</p>}</div>
       </Card>
     </Section>
   )

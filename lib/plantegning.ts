@@ -9,11 +9,11 @@ import { formerIMeter, type Punkt, type TegnetRom } from '@/lib/plan3d'
 
 /** Vercel stopper foresporsler over 4,5 MB, saa vi sier fra foer det. */
 export const MAKS_FIL_BYTE = 4 * 1024 * 1024
-export const MAKS_ROM_PLAN = 100
+const MAKS_ROM_PLAN = 100
 
 /** Hvor maalene kommer fra. Avgjor hvor nøye de maa sjekkes. */
 export type Kilde = 'maal' | 'areal' | 'anslag'
-export type Utgave = 'eksisterende' | 'ny' | 'ukjent'
+type Utgave = 'eksisterende' | 'ny' | 'ukjent'
 
 export interface PlanRom {
   etasje: string

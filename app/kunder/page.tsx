@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import type { Kunde, KundeType } from '@/lib/payments'
+import { feiltekst, hent, sendJson } from '@/lib/hent'
 import Section from '@/components/ui/Section'
 import Card from '@/components/ui/Card'
 import Input from '@/components/ui/Input'
@@ -112,7 +113,8 @@ export default function KunderPage() {
   const [feil, setFeil] = useState<string | null>(null)
 
   const [nyKunde, setNyKunde] = useState<KundeSkjema>(TOMT_SKJEMA)
-  const [lagrerStatus, setLagrerStatus] = useState<'idle' | 'lagrer' | 'feil'>('idle')
+  const [lagrer, setLagrer] = useState(false)
+  const [nyFeil, setNyFeil] = useState<string | null>(null)
 
   const [redigererId, setRedigererId] = useState<string | null>(null)
   const [redigering, setRedigering] = useState<KundeSkjema>(TOMT_SKJEMA)
@@ -121,11 +123,10 @@ export default function KunderPage() {
 
   const hentKunder = useCallback(async () => {
     try {
-      const res = await fetch('/api/customers')
-      if (!res.ok) throw new Error('Henting feilet')
-      setKunder(await res.json())
-    } catch {
-      setFeil('Klarte ikke å hente kunder.')
+      setKunder(await hent<Kunde[]>('/api/customers', 'Klarte ikke å hente kundene.'))
+      setFeil(null)
+    } catch (err) {
+      setFeil(feiltekst(err))
     }
   }, [])
 
@@ -136,19 +137,16 @@ export default function KunderPage() {
 
   async function handleOpprett(e: React.FormEvent) {
     e.preventDefault()
-    setLagrerStatus('lagrer')
+    setLagrer(true)
+    setNyFeil(null)
     try {
-      const res = await fetch('/api/customers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nyKunde),
-      })
-      if (!res.ok) throw new Error('Lagring feilet')
+      await sendJson('/api/customers', 'POST', nyKunde, 'Klarte ikke å lagre kunden.')
       setNyKunde(TOMT_SKJEMA)
-      setLagrerStatus('idle')
       hentKunder()
-    } catch {
-      setLagrerStatus('feil')
+    } catch (err) {
+      setNyFeil(feiltekst(err))
+    } finally {
+      setLagrer(false)
     }
   }
 
@@ -164,17 +162,11 @@ export default function KunderPage() {
     setRadStatus('lagrer')
     setRadFeil(null)
     try {
-      const res = await fetch(`/api/customers/${redigererId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(redigering),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Klarte ikke å lagre.')
+      const data = await sendJson<Kunde>(`/api/customers/${redigererId}`, 'PATCH', redigering, 'Klarte ikke å lagre kunden.')
       setKunder((prev) => prev?.map((k) => (k.id === redigererId ? data : k)) ?? null)
       setRedigererId(null)
     } catch (err) {
-      setRadFeil(err instanceof Error ? err.message : 'Noe gikk galt.')
+      setRadFeil(feiltekst(err))
     } finally {
       setRadStatus('idle')
     }
@@ -185,12 +177,10 @@ export default function KunderPage() {
     setRadStatus('sletter')
     setRadFeil(null)
     try {
-      const res = await fetch(`/api/customers/${kunde.id}`, { method: 'DELETE' })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Klarte ikke å slette.')
+      await hent(`/api/customers/${kunde.id}`, 'Klarte ikke å slette kunden.', { method: 'DELETE' })
       setKunder((prev) => prev?.filter((k) => k.id !== kunde.id) ?? null)
     } catch (err) {
-      setRadFeil(err instanceof Error ? err.message : 'Noe gikk galt.')
+      setRadFeil(feiltekst(err))
     } finally {
       setRadStatus('idle')
     }
@@ -228,10 +218,10 @@ export default function KunderPage() {
           skjema={nyKunde}
           onChange={(endring) => setNyKunde((s) => ({ ...s, ...endring }))}
         />
-        <Button type="submit" disabled={lagrerStatus === 'lagrer'}>
-          {lagrerStatus === 'lagrer' ? 'Lagrer...' : 'Legg til kunde'}
+        <Button type="submit" disabled={lagrer}>
+          {lagrer ? 'Lagrer...' : 'Legg til kunde'}
         </Button>
-        {lagrerStatus === 'feil' && <p className="text-red-700 font-medium">Klarte ikke å lagre kunde.</p>}
+        <div role="alert">{nyFeil && <p className="text-red-700 font-medium">{nyFeil}</p>}</div>
       </Card>
 
       {feil && <p className="text-red-400 mb-6">{feil}</p>}

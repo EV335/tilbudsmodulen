@@ -3,14 +3,15 @@
 
 import type { TilbudInput, TilbudResult } from '@/lib/ai'
 import type { MvaLinjer } from '@/lib/mva'
+import { norskDato, plussDager } from '@/lib/dato'
 import { visPlan, type VistEtasje } from '@/lib/plan3d'
 
 /** Lang nok til egne farger i alle rom i et stort hus. */
 export const MAKS_MELDING = 6000
 
 export type Kundetype = 'privat' | 'bedrift'
-export const GYLDIG_DAGER = 14
-export const ANGREFRIST_DAGER = 14
+const GYLDIG_DAGER = 14
+const ANGREFRIST_DAGER = 14
 
 export interface LenkeFirma {
   firmanavn: string
@@ -110,18 +111,8 @@ export function byggInnhold(
 }
 
 // ---------------------------------------------------------------------------
-// Datoer. Alltid norsk dato, som YYYY-MM-DD, saa de kan sammenlignes som tekst.
+// Frister
 // ---------------------------------------------------------------------------
-
-export function norskDato(tid: Date): string {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Oslo' }).format(tid)
-}
-
-function plussDager(dato: string, dager: number): string {
-  const d = new Date(`${dato}T12:00:00Z`)
-  d.setUTCDate(d.getUTCDate() + dager)
-  return d.toISOString().slice(0, 10)
-}
 
 function paaskedag(aar: number): string {
   const a = aar % 19

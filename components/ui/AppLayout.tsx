@@ -65,9 +65,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </span>
           </Link>
 
-          {/* Desktop: full meny. Under md er det ikke plass — headeren trengte
+          {/* Desktop: full meny. Under lg er det ikke plass: headeren trengte
               865 px med alle lenkene og e-postadressen synlig. */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-white/70">
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-white/70">
             {/* «Hjem» er salgssiden, og den er bare et sted å gå for den som
                 ikke har konto ennå. Innlogget står «Oversikt» først i stedet —
                 to lenker som begge het hjem, til to ulike sider, er en meny
@@ -104,7 +104,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               aria-expanded={menyApen}
               aria-controls="mobilmeny"
               aria-label={menyApen ? 'Lukk meny' : 'Åpne meny'}
-              className="md:hidden shrink-0 p-2 -mr-2 text-white"
+              className="lg:hidden shrink-0 p-2 -mr-2 text-white"
             >
               <span aria-hidden className="block w-6 space-y-1.5">
                 <span className={`block h-0.5 bg-current transition-transform ${menyApen ? 'translate-y-2 rotate-45' : ''}`} />
@@ -114,7 +114,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </button>
           ) : (
             status === 'unauthenticated' && (
-              <Link href="/logg-inn" className="md:hidden shrink-0 text-sm font-medium text-white/70">
+              <Link href="/logg-inn" className="lg:hidden shrink-0 text-sm font-medium text-white/70">
                 Logg inn
               </Link>
             )
@@ -122,7 +122,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         </Section>
 
         {menyApen && innlogget && (
-          <nav id="mobilmeny" className="md:hidden border-t border-white/10">
+          <nav id="mobilmeny" className="lg:hidden border-t border-white/10">
             <Section size="xl" spacing="none" className="py-2 flex flex-col">
               {NAV_LENKER.map((lenke) => (
                 <Link key={lenke.href} href={lenke.href} className="py-3 text-white/80 border-b border-white/5">
@@ -145,8 +145,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <div className="bg-gold/15 border-b border-gold/30">
           <Section size="xl" spacing="none" className="py-3 flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-white/80">
-              Fyll inn firmaopplysningene dine — uten dem går fakturaene ut med
-              «TilbudsMaskinen» som avsender i stedet for ditt eget firmanavn.
+              Fyll inn firmaopplysningene dine. De må være på plass før du kan
+              sende tilbud og fakturaer.
             </p>
             <Link href="/innstillinger/firma" className="text-sm font-bold text-gold hover:underline shrink-0">
               Sett opp firma →
