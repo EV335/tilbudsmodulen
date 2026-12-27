@@ -5,6 +5,9 @@ import type { TilbudInput, TilbudResult } from '@/lib/ai'
 import type { MvaLinjer } from '@/lib/mva'
 import { visPlan, type VistEtasje } from '@/lib/plan3d'
 
+/** Lang nok til egne farger i alle rom i et stort hus. */
+export const MAKS_MELDING = 6000
+
 export type Kundetype = 'privat' | 'bedrift'
 export const GYLDIG_DAGER = 14
 export const ANGREFRIST_DAGER = 14

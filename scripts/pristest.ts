@@ -23,7 +23,8 @@ import {
   omfangTekst,
 } from '@/lib/priser'
 import { filtype, forhandsvalgt, tilRom, tolkRom } from '@/lib/plantegning'
-import { lesPlan, visPlan } from '@/lib/plan3d'
+import { erInni, lesPlan, polygonAreal, stablepunkt, storsteFirkant, utvid, visPlan, type Punkt } from '@/lib/plan3d'
+import { fargePaa, fargeTekst, romVegger, settFarge } from '@/lib/farger'
 import { beregnMva } from '@/lib/mva'
 import { malerVilkaar } from '@/lib/tilbudsvilkaar'
 import {
@@ -1179,6 +1180,32 @@ function lenkeTester() {
   sjekk('etasje uten rom i tilbudet vises ikke', vist.length === 1)
   sjekk('ugyldig plan fra klienten vaskes bort', lesPlan([{ id: 'x', form: [[0, 0], [1e9, 0], [1, 1]] }, null, { id: 'y' }]) === undefined && lesPlan(plan)?.length === 3)
 
+  // Et rom med et hakk paa 30 cm, tegnet begge veier rundt.
+  const hakk: Punkt[] = [[0, 0], [4, 0], [4, 2], [4.3, 2], [4.3, 5], [0, 5]]
+  const vegger = romVegger(hakk)
+  sjekk('korte hakk hører til veggen før', vegger.length === 5 && vegger.flatMap((v) => v.strekk).sort().join() === '0,1,2,3,4,5')
+  sjekk('veggene får riktig side på tegningen', vegger.map((v) => v.side).join() === 'øverst,til høyre,til høyre,nederst,til venstre')
+  sjekk('siden er den samme når hjørnene går andre veien', romVegger([...hakk].reverse()).filter((v) => v.side === 'nederst')[0].lengde === 4.3)
+  sjekk('ytterkant blir større og innerkant mindre begge veier rundt', [hakk, [...hakk].reverse()].every((f) => polygonAreal(utvid(f, 0.1)) > polygonAreal(f) && polygonAreal(utvid(f, -0.1)) < polygonAreal(f)))
+  const elle: Punkt[] = [[0, 0], [6, 0], [6, 2], [2, 2], [2, 3], [0, 3]]
+  const f = storsteFirkant(elle)
+  sjekk('møblene står inne i et L-formet rom', f.b === 6 && f.d === 2 && erInni(elle, [f.x, f.y]))
+
+  let valg = settFarge({}, {}, '#a3b09a')
+  valg = settFarge(valg, { rom: '1' }, '#8fa5b3')
+  valg = settFarge(valg, { rom: '1', vegg: 2 }, '#c4886b')
+  sjekk('vegg går foran rom, og rom foran hele boligen', [fargePaa(valg, '1', 2), fargePaa(valg, '1', 1), fargePaa(valg, '2', 1)].join() === '#c4886b,#8fa5b3,#a3b09a')
+  sjekk('å male hele rommet fjerner enkeltveggene', fargePaa(settFarge(valg, { rom: '1' }, '#4f6457'), '1', 2) === '#4f6457')
+  sjekk('rom 1 rører ikke rom 11', fargePaa(settFarge({ '11#1': '#c4886b' }, { rom: '1' }, '#4f6457'), '11', 1) === '#c4886b')
+  sjekk('fjernet farge på en vegg gir rommets farge', fargePaa(settFarge(valg, { rom: '1', vegg: 2 }, null), '1', 2) === '#8fa5b3')
+  const nyBunn = settFarge(valg, {}, '#f3ede0')
+  sjekk('farge på hele boligen beholder rommene som er valgt', [fargePaa(nyBunn, '1', 2), fargePaa(nyBunn, '1', 1), fargePaa(nyBunn, '2', 1)].join() === '#c4886b,#8fa5b3,#f3ede0')
+  const onske = fargeTekst(vist, valg)
+  sjekk('fargeønsket sier rom, vegg, mål og farge', /Hele boligen, unntatt det under: Dus grønn/.test(onske) && /Stue 20 m² \(1\. etasje\): Støvet blå/.test(onske) && /vegg 2, 4 m, til høyre på tegningen: Terrakotta/.test(onske), onske)
+  sjekk('uten valg blir det ingen tekst', fargeTekst(vist, {}) === '')
+  const etg = (navn: string, dx: number, trapp: boolean) => ({ gruppe: navn, navn, rom: [{ ...vist[0].rom[0], navn: trapp ? 'Trapp' : 'Stue', form: stue.form!.map(([x, y]): Punkt => [x + dx, y]) }] })
+  sjekk('etasjene legges over hverandre etter trappen', stablepunkt([etg('a', 0, true), etg('b', 7, true)]).map((p) => p[0]).join() === '2.5,9.5')
+
   const linjer = romLinjer([
     { navn: '1. etasje, Leilighet 1, Stue', lengde: 5, bredde: 4, planId: '1' },
     { navn: '1. etasje, Leilighet 1, Bad', lengde: 2, bredde: 2, planId: '2' },
@@ -1212,7 +1239,7 @@ function lenkeTester() {
 lenkeTester()
 
 mvaTester().then(fakturaTester).then(oppdragTester).then(() => {
-  const ANTALL = 305
+  const ANTALL = 318
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })
