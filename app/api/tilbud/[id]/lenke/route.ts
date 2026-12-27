@@ -39,7 +39,7 @@ export async function POST(req: Request, { params }: Ctx) {
 
     const { data: firma, error } = await supabase
       .from('firma')
-      .select('firmanavn, orgnr, adresse, telefon, epost, logo_url, mva_sats, mva_inkludert_standard')
+      .select('firmanavn, orgnr, adresse, telefon, epost, logo_url, mva_sats')
       .eq('user_id', session.user.id)
       .maybeSingle()
     if (error) throw error
@@ -51,9 +51,9 @@ export async function POST(req: Request, { params }: Ctx) {
     // Her blir tilbudet bindende naar kunden trykker, saa tallene regnes paa nytt.
     const prisfeil = verifiserPris(input, resultat)
     if (prisfeil) return feil('Prisen kan ikke kontrolleres. Beregn tilbudet på nytt.', 409)
-    const mva = beregnMva(resultat.pris, Number(firma!.mva_sats ?? 0), Boolean(firma!.mva_inkludert_standard))
+    const mva = beregnMva(resultat.pris, Number(firma!.mva_sats ?? 0), false)
     if (mva.total !== resultat.mva?.total || mva.sats !== resultat.mva?.sats) {
-      return feil('Mva-oppsettet er endret siden tilbudet ble laget. Beregn tilbudet på nytt.', 409)
+      return feil('Mva i dette tilbudet stemmer ikke med oppsettet ditt nå. Lag tilbudet på nytt.', 409)
     }
     if (!tekstNevnerPrisen(resultat.tilbudstekst, mva.total)) {
       return feil('Prisen i tilbudsteksten er ikke den samme som totalprisen. Rett teksten først.', 409)

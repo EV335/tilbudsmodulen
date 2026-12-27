@@ -81,8 +81,6 @@ export interface Standardverdier {
   timepris?: number | null
   marginProsent?: number | null
   fag?: string | null
-  /** Firmaet har valgt at prisene alt inneholder mva. Da gjelder det ogsaa fast pris. */
-  prisInklMva?: boolean
 }
 
 interface InputFormProps {
@@ -639,17 +637,11 @@ export default function InputForm({ onSubmit, loading, error, satser, standard }
                   <div>
                     <TallInput
                       id={`fastpris-${i}`}
-                      label={`Din pris (kr per m², ${standard?.prisInklMva ? 'inkl.' : 'eks.'} mva)`}
+                      label="Din pris (kr per m², eks. mva)"
                       required
                       value={linje.fastpris}
                       onChange={(e) => endreLinje(i, { fastpris: e.target.value })}
                     />
-                    {standard?.prisInklMva && (
-                      <p className="mt-2 text-sm text-amber-800 font-medium">
-                        Firmaet ditt er satt opp med priser inkl. mva. Utgangsprisen er eks. mva, så legg til mva her
-                        eller endre valget under Mitt firma.
-                      </p>
-                    )}
                   </div>
                 )}
                 <TallInput

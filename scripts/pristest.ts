@@ -7,6 +7,7 @@
 // Ingen testrammeverk i prosjektet; dette er et vanlig skript med exit-kode,
 // slik at det kan kjøres i CI senere uten å dra inn Jest eller Vitest.
 
+import { readFileSync } from 'node:fs'
 import {
   beregnTilbud,
   beregnLinje,
@@ -899,7 +900,7 @@ async function mvaTester() {
   }
   delete process.env.OPENAI_API_KEY
 
-  const paaToppen = await genererTilbud(jobb, { sats: 25, inkludert: false })
+  const paaToppen = await genererTilbud(jobb, { sats: 25 })
   const t1 = vanligeMellomrom(paaToppen.tilbudstekst)
   sjekk('tilbudet viser totalen kunden betaler, inkl. mva', t1.includes('Samlet fastpris inkl. mva: kr 22 782,50'))
   sjekk('tilbudet viser mva-belopet', t1.includes('Mva 25 %: kr 4 556,50'))
@@ -908,12 +909,11 @@ async function mvaTester() {
   // Fakturaen regner mva av resultat.pris. Ble den inkl. mva, fikk kunden mva to ganger.
   sjekk('prisen som lagres er fortsatt eks. mva', paaToppen.pris === 18226, String(paaToppen.pris))
 
-  const bakt = await genererTilbud(jobb, { sats: 25, inkludert: true })
-  const t2 = vanligeMellomrom(bakt.tilbudstekst)
-  sjekk('mva inkludert: totalen er prisen selv', t2.includes('Samlet fastpris inkl. mva: kr 18 226,-'))
-  sjekk('mva inkludert: linjene merkes inkl. mva', t2.includes('Omfang (priser inkl. mva):'))
+  // Boksen «beløp inkluderer mva» senket prisen med hele mva-en (2026-12-27).
+  const kilde = ['app/api/calc/route.ts', 'app/api/tilbud/[id]/lenke/route.ts'].map((f) => readFileSync(f, 'utf8')).join()
+  sjekk('mva legges alltid paa toppen i tilbud', paaToppen.mva?.total === 22782.5 && !kilde.includes('mva_inkludert'))
 
-  const uten = await genererTilbud(jobb, { sats: 0, inkludert: false })
+  const uten = await genererTilbud(jobb, { sats: 0 })
   const t3 = vanligeMellomrom(uten.tilbudstekst)
   sjekk('uten mva-sats: teksten sier at mva ikke er lagt til', t3.includes('Det er ikke lagt til mva på prisen.'))
   sjekk('uten mva-sats: ingen total inkl. mva', !t3.includes('inkl. mva'))
@@ -923,15 +923,15 @@ async function mvaTester() {
   sjekk('kunden ser ingen timer i tilbudet', !nevnerTimer(t1), t1)
   sjekk('timene finnes fortsatt for haandverkeren', paaToppen.tidsbrukTimer > 0)
   sjekk('uten varighet staar det ingen varighetslinje', !t1.includes('varighet'))
-  const medVarighet = await genererTilbud({ ...jobb, varighet: ' 2 uker ' }, { sats: 25, inkludert: false })
+  const medVarighet = await genererTilbud({ ...jobb, varighet: ' 2 uker ' }, { sats: 25 })
   sjekk('varigheten haandverkeren skriver, kommer med', medVarighet.tilbudstekst.includes('Estimert varighet: 2 uker\n'))
   const timearbeid = await genererTilbud(
     { jobbType: 'Annet', timepris: 600, linjer: [{ operasjonId: 'annet_timer', antall: 12 }] },
-    { sats: 0, inkludert: false }
+    { sats: 0 }
   )
   sjekk('timearbeid viser heller ikke timer til kunden', !nevnerTimer(timearbeid.tilbudstekst), timearbeid.tilbudstekst)
 
-  const hel = await genererTilbud({ jobbType: 'Maler', timepris: 600, linjer: stue('helsparkling') }, { sats: 25, inkludert: false })
+  const hel = await genererTilbud({ jobbType: 'Maler', timepris: 600, linjer: stue('helsparkling') }, { sats: 25 })
   const t4 = vanligeMellomrom(hel.tilbudstekst)
   sjekk('underlaget staar i tilbudet kunden leser', t4.includes('helsparkling'))
   sjekk('mva legges paa den faste prisen', t4.includes('Samlet fastpris inkl. mva: kr 25 593,75'), t4)
@@ -954,7 +954,7 @@ async function mvaTester() {
       sendt = JSON.parse(String(init?.body)).messages[1].content
       return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ innledning }) } }] }))
     }) as typeof fetch
-    return genererTilbud(medKunde, { sats: 25, inkludert: false })
+    return genererTilbud(medKunde, { sats: 25 })
   }
   const god = await medAi('Vi maler stua di med sparkling og to strøk på veggene.')
   const medTall = await medAi('Vi maler stua di for bare 10 000 kroner denne uken.')
@@ -1108,9 +1108,9 @@ async function oppdragTester() {
   sjekk('fremtidig og ugyldig dato avvises', ['2027-01-06', '2026-02-30', '', null].every((d) => betaltTidspunkt(d, naa) === null))
 
   const input = { jobbType: 'Maler', timepris: 600, linjer: stue('helsparkling'), kundeadresse: 'Eksempelveien 1' }
-  const resultat = await genererTilbud(input, { sats: 25, inkludert: false })
+  const resultat = await genererTilbud(input, { sats: 25 })
   sjekk('tilbudet har betalingsplan og sted', resultat.tilbudstekst.includes('30 % ved avtalt oppstart') && resultat.tilbudstekst.includes('Sted: Eksempelveien 1'))
-  const medFrist = await genererTilbud(input, { sats: 25, inkludert: false, fristDager: 7 })
+  const medFrist = await genererTilbud(input, { sats: 25, fristDager: 7 })
   sjekk('tilbudet bruker firmaets betalingsfrist', medFrist.tilbudstekst.includes('Betalingsfrist er 7 dager') && resultat.tilbudstekst.includes('Betalingsfrist er 14 dager'))
   const beskrivelse = beskrivelseFraTilbud({ input, resultat })
   sjekk('fakturateksten har arbeid og sted', beskrivelse.includes('helsparkling') && beskrivelse.includes('Sted: Eksempelveien 1'), beskrivelse)
@@ -1212,7 +1212,7 @@ function lenkeTester() {
 lenkeTester()
 
 mvaTester().then(fakturaTester).then(oppdragTester).then(() => {
-  const ANTALL = 306
+  const ANTALL = 305
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })
