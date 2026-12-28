@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import type { OffentligTilbud } from '@/lib/tilbudslenke'
 import { angrerettTekst, angreskjema, MAKS_MELDING, visDato } from '@/lib/tilbudslenke'
+import { delTilbudstekst, forsteBetaling, trygghet, type Del, type Linje } from '@/lib/tilbudsdeler'
 import { formatDato, formatDatoTid, formatKr, formatTall } from '@/lib/format'
 import { lastNedTilbudPdf } from '@/lib/lastNedPdf'
 import { feiltekst, hent, HentFeil, sendJson } from '@/lib/hent'
@@ -65,6 +66,11 @@ export default function KundensTilbud() {
 
   const { innhold: i } = tilbud
   const kanGodta = !tilbud.godtattAt && !tilbud.utlopt
+  const { hilsen, innhold, vilkaar } = delTilbudstekst(i.tekst)
+  const punkter = trygghet(i.tekst)
+  const medMva = i.mva.sats > 0
+  const bedrift = i.kundetype === 'bedrift'
+  const pdfOverst = bedrift || innhold.length === 0
 
   return (
     <Section size="md">
@@ -78,24 +84,42 @@ export default function KundensTilbud() {
           Tilbud{i.kundenavn ? ` til ${i.kundenavn}` : ''}
         </h1>
         {i.kundeadresse && <p className="mt-2 text-white/70">{i.kundeadresse}</p>}
+        {hilsen.length > 0 && (
+          <div className="mt-5 space-y-1 break-words text-lg leading-relaxed">
+            {hilsen.map((l, n) => (
+              <p key={n}>{l}</p>
+            ))}
+          </div>
+        )}
       </header>
 
       <div className="space-y-6">
         {tilbud.godtattAt && <Godtatt tilbud={tilbud} send={send} onSvar={setTilbud} />}
 
         <Card>
-          <div className="text-sm font-bold text-black/60">{i.mva.sats > 0 ? 'Fastpris inkl. mva' : 'Fastpris'}</div>
+          <div className="font-bold text-black/70">{medMva ? 'Fast pris inkl. mva' : 'Fast pris'}</div>
           <div className="text-4xl font-black text-blue md:text-6xl">{formatKr(i.mva.total)}</div>
-          <p className="mt-2 text-sm text-black/60">
-            {i.mva.sats > 0
-              ? `${formatKr(i.mva.grunnlag)} + ${formatTall(i.mva.sats)} % mva (${formatKr(i.mva.mva)})`
+          <p className={`mt-2 ${bedrift ? 'font-bold' : 'text-sm text-black/60'}`}>
+            {medMva
+              ? `${formatKr(i.mva.grunnlag)} eks. mva + ${formatTall(i.mva.sats)} % mva`
               : 'Det er ikke lagt til mva.'}
           </p>
+          {punkter.length > 0 && (
+            <ul className="mt-5 space-y-2 border-t border-black/10 pt-5">
+              {punkter.map((p) => (
+                <Punkt key={p} tegn="ja">
+                  {p}
+                </Punkt>
+              ))}
+            </ul>
+          )}
           {!tilbud.godtattAt && (
-            <p className="mt-1 text-sm text-black/60">
-              {tilbud.utlopt ? 'Tilbudet gikk ut' : 'Gjelder til og med'} {visDato(tilbud.gyldigTil)}.
+            <p className="mt-5 text-sm text-black/60">
+              {tilbud.utlopt ? 'Tilbudet gikk ut' : 'Prisen gjelder til og med'} {visDato(tilbud.gyldigTil)}.
             </p>
           )}
+          {/* En bedrift skal ofte sende tilbudet videre til den som bestemmer. */}
+          {pdfOverst && <PdfKnapp tilbud={tilbud} />}
         </Card>
 
         {i.etasjer.length > 0 && (
@@ -105,15 +129,25 @@ export default function KundensTilbud() {
           </Card>
         )}
 
-        <Card>
-          <h2 className="mb-4 text-2xl font-black">Dette er avtalen</h2>
-          <Tilbudstekst tekst={i.tekst} />
-          <PdfKnapp tilbud={tilbud} />
-        </Card>
+        {innhold.length > 0 && (
+          <Card>
+            <h2 className="mb-5 text-2xl font-black">Dette får du</h2>
+            <Deler deler={innhold} />
+            {vilkaar.length === 0 && !pdfOverst && <PdfKnapp tilbud={tilbud} />}
+          </Card>
+        )}
 
-        <Spor firma={i.firma.firmanavn} telefon={i.firma.telefon} send={send} onske={fargeonske} />
+        {vilkaar.length > 0 && (
+          <Card>
+            <h2 className="mb-5 text-2xl font-black">Betaling og vilkår</h2>
+            <Deler deler={vilkaar} />
+            {!pdfOverst && <PdfKnapp tilbud={tilbud} />}
+          </Card>
+        )}
 
         {kanGodta && <Godta tilbud={tilbud} send={send} onSvar={setTilbud} />}
+        <Spor firma={i.firma.firmanavn} telefon={i.firma.telefon} send={send} onske={fargeonske} />
+
         {tilbud.utlopt && !tilbud.godtattAt && (
           <Card>
             <h2 className="mb-2 text-2xl font-black">Tilbudet er utløpt</h2>
@@ -124,7 +158,7 @@ export default function KundensTilbud() {
         <footer className="text-sm text-white/70">
           {[
             i.firma.firmanavn,
-            i.firma.orgnr && `Org.nr. ${i.firma.orgnr}${i.mva.sats > 0 ? ' MVA' : ''}`,
+            i.firma.orgnr && `Org.nr. ${i.firma.orgnr}${medMva ? ' MVA' : ''}`,
             i.firma.adresse,
             i.firma.telefon,
             i.firma.epost,
@@ -139,10 +173,10 @@ export default function KundensTilbud() {
       {kanGodta && (
         <div className="fixed inset-x-0 bottom-0 z-10 border-t border-white/10 bg-darker/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto flex max-w-3xl gap-3">
-            <a href="#sporsmal" className="flex-1 rounded-md bg-white/10 px-3 py-3 text-center font-bold text-white">
-              Spør eller endre
+            <a href="#sporsmal" className="flex-[2] rounded-md bg-white/10 px-3 py-3 text-center font-bold text-white">
+              Spør først
             </a>
-            <a href="#godta" className="flex-1 rounded-md bg-gold px-3 py-3 text-center font-bold text-dark">
+            <a href="#godta" className="flex-[3] rounded-md bg-gold px-3 py-3 text-center font-bold text-dark">
               Godta tilbudet
             </a>
           </div>
@@ -152,35 +186,47 @@ export default function KundensTilbud() {
   )
 }
 
-/** Samme regler som PDF-en: linje som slutter med kolon er overskrift, «- » er punkt. */
-function Tilbudstekst({ tekst }: { tekst: string }) {
+function Punkt({ tegn, children }: { tegn: 'ja' | 'nei' | 'punkt'; children: React.ReactNode }) {
   return (
-    <div className="space-y-1 break-words leading-relaxed">
-      {tekst
-        .replace(/^\s*TILBUD[^\n]*\n+/, '')
-        .trim()
-        .split('\n')
-        .map((raa, n) => {
-          const linje = raa.trim()
-          if (!linje) return <div key={n} className="h-2" />
-          if (linje.startsWith('- ')) {
-            return (
-              <p key={n} className="flex gap-2">
-                <span aria-hidden>•</span>
-                <span>{linje.slice(2)}</span>
-              </p>
-            )
-          }
-          if (linje.length < 70 && linje.endsWith(':')) {
-            return (
-              <h3 key={n} className="text-lg font-bold">
-                {linje.slice(0, -1)}
-              </h3>
-            )
-          }
-          return <p key={n}>{linje}</p>
-        })}
+    <li className="flex gap-3">
+      <span aria-hidden className={`w-4 shrink-0 text-center font-bold ${tegn === 'ja' ? 'text-green-700' : 'text-black/50'}`}>
+        {tegn === 'ja' ? '✓' : tegn === 'nei' ? '–' : '•'}
+      </span>
+      <span className="min-w-0">{children}</span>
+    </li>
+  )
+}
+
+/** Hele avtaleteksten, delt opp. Ingenting er skjult: dette er det kunden godtar. */
+function Deler({ deler }: { deler: Del[] }) {
+  return (
+    <div className="space-y-6 break-words leading-relaxed">
+      {deler.map((d, n) => (
+        <section key={n}>
+          {d.tittel && <h3 className="mb-2 text-lg font-bold">{d.tittel}</h3>}
+          <ul className="space-y-1.5">
+            {d.linjer.map((l, k) => (
+              <EnLinje key={k} linje={l} tegn={d.tittel === 'Med i prisen' ? 'ja' : d.tittel === 'Ikke med i prisen' ? 'nei' : 'punkt'} />
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
+  )
+}
+
+function EnLinje({ linje: l, tegn }: { linje: Linje; tegn: 'ja' | 'nei' | 'punkt' }) {
+  if (l.type === 'tekst') return <li>{l.tekst}</li>
+  if (l.type === 'punkt') return <Punkt tegn={tegn}>{l.tekst}</Punkt>
+  const viktig = l.navn.startsWith('Samlet')
+  return (
+    <li className={`flex items-baseline justify-between gap-4 ${l.sum ? '' : 'border-b border-black/10 pb-1.5'} ${viktig ? 'text-lg font-black' : ''}`}>
+      <span className="min-w-0">
+        {l.navn}
+        {l.mengde && <span className="block text-sm text-black/60">{l.mengde}</span>}
+      </span>
+      <span className="shrink-0 whitespace-nowrap">{l.belop}</span>
+    </li>
   )
 }
 
@@ -248,7 +294,7 @@ function Spor({ firma, telefon, send, onske }: { firma: string; telefon: string 
           <>
             {' '}
             Du kan også ringe{' '}
-            <a href={`tel:${telefon.replace(/\s/g, '')}`} className="font-bold text-blue underline">
+            <a href={`tel:${telefon.replace(/\s/g, '')}`} className="whitespace-nowrap font-bold text-blue underline">
               {telefon}
             </a>
             .
@@ -318,6 +364,7 @@ function Godta({ tilbud, send, onSvar }: { tilbud: OffentligTilbud; send: Send; 
   const [tidlig, setTidlig] = useState(false)
   const [sender, setSender] = useState(false)
   const [feil, setFeil] = useState<string | null>(null)
+  const forste = forsteBetaling(i.tekst)
 
   return (
     <Card
@@ -336,40 +383,65 @@ function Godta({ tilbud, send, onSvar }: { tilbud: OffentligTilbud; send: Send; 
     >
       <div>
         <h2 className="mb-2 text-2xl font-black">Godta tilbudet</h2>
-        <p className="text-black/70">
-          {i.jobbType}arbeid fra {i.firma.firmanavn}, slik det står over. Du betaler{' '}
-          <strong className="text-dark">
+        <p>
+          {i.jobbType}arbeid fra {i.firma.firmanavn}, slik det står over, til fast pris:{' '}
+          <strong>
             {formatKr(i.mva.total)}
             {i.mva.sats > 0 ? ' inkl. mva' : ''}
           </strong>
           .
         </p>
       </div>
+      <ol className="space-y-2">
+        {[
+          'Du godtar her og får bekreftelsen på e-post.',
+          `${i.firma.firmanavn} tar kontakt og avtaler oppstart med deg.`,
+          /går gjennom flatene sammen/.test(i.tekst) ? 'Jobben blir gjort, og dere går gjennom resultatet sammen.' : 'Jobben blir gjort som avtalt.',
+        ].map((steg, n) => (
+          <li key={n} className="flex items-start gap-3">
+            <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-dark text-sm font-bold text-white">
+              {n + 1}
+            </span>
+            <span className="pt-0.5">{steg}</span>
+          </li>
+        ))}
+      </ol>
       <Input id="navn" label="Navnet ditt" type="text" autoComplete="name" required maxLength={100} value={navn} onChange={(e) => setNavn(e.target.value)} />
       <Input id="epost" label="E-post. Bekreftelsen sendes hit" type="email" autoComplete="email" required maxLength={200} value={epost} onChange={(e) => setEpost(e.target.value)} />
       {privat && (
         <>
-          <div className="rounded-md border-2 border-black/10 bg-white p-4 text-sm">
-            <h3 className="mb-2 text-base font-bold">Angrerett</h3>
-            <div className="whitespace-pre-line">{angrerettTekst(i.firma)}</div>
-            <details open className="mt-4">
-              <summary className="cursor-pointer font-bold text-blue">Angreskjema</summary>
-              <div className="mt-2 whitespace-pre-line">{angreskjema(i.firma)}</div>
+          <Avkryssing paa={tidlig} sett={setTidlig}>
+            Jeg ønsker at arbeidet kan starte med en gang, også før angrefristen på 14 dager er ute (valgfritt).
+            <span className="block text-sm text-black/60">
+              Går du fra avtalen etterpå, betaler du for det som er gjort. Er hele jobben ferdig, kan du ikke angre.
+            </span>
+          </Avkryssing>
+          {/* Forbrukertilsynet: opplysningene og skjemaet skal staa ved boksen kunden krysser av.
+              Flyttes de bort herfra, kan angrefristen bli 12 maaneder lengre. */}
+          <div className="text-sm">
+            <Avkryssing paa={lest} sett={setLest} required>
+              Jeg har sett opplysningene om angrerett og angreskjemaet.
+            </Avkryssing>
+            <details className="ml-8 mt-1">
+              <summary className="cursor-pointer py-1 text-blue underline">Angrerett og angreskjema</summary>
+              <div className="mt-2 space-y-4 rounded-md border border-black/10 bg-white p-4">
+                <div className="whitespace-pre-line">{angrerettTekst(i.firma)}</div>
+                <div>
+                  <h3 className="mb-1 font-bold">Angreskjema</h3>
+                  <div className="whitespace-pre-line">{angreskjema(i.firma)}</div>
+                </div>
+              </div>
             </details>
           </div>
-          <Avkryssing paa={lest} sett={setLest} required>
-            Jeg har lest om angreretten og sett angreskjemaet.
-          </Avkryssing>
-          <Avkryssing paa={tidlig} sett={setTidlig}>
-            Valgfritt: Jeg ber om at arbeidet kan starte før angrefristen på 14 dager er ute. Angrer jeg etter det,
-            betaler jeg for det som er gjort. Er hele jobben ferdig, kan jeg ikke angre.
-          </Avkryssing>
         </>
       )}
       <Feil tekst={feil} />
       <Button type="submit" variant="gold" fullWidth disabled={sender}>
         {sender ? 'Sender ...' : 'Bestill med forpliktelse til å betale'}
       </Button>
+      {forste && (
+        <p className="text-center text-sm text-black/60">Du betaler ingenting nå. Første del er <span className="whitespace-nowrap">{forste}</span> ved avtalt oppstart.</p>
+      )}
     </Card>
   )
 }
@@ -396,7 +468,7 @@ function Godtatt({ tilbud, send, onSvar }: { tilbud: OffentligTilbud; send: Send
   return (
     <Card>
       <div role="status">
-        <h2 className="mb-2 text-2xl font-black text-green-800">Tilbudet er godtatt</h2>
+        <h2 className="mb-2 text-2xl font-black text-green-800">Takk, da er det avtalt</h2>
         <p>
           {tilbud.godtattNavn} godtok tilbudet {formatDato(tilbud.godtattAt!)}. {i.firma.firmanavn} har fått beskjed og
           tar kontakt om oppstart.
@@ -409,11 +481,13 @@ function Godtatt({ tilbud, send, onSvar }: { tilbud: OffentligTilbud; send: Send
       </div>
       {tilbud.kanAngre && (
         <div className="mt-6 border-t border-black/10 pt-4">
-          <p className="mb-3">Du kan angre til og med {visDato(tilbud.angrefrist!)}.</p>
           {!aapen ? (
-            <Button variant="secondary" size="md" onClick={() => setAapen(true)}>
-              Angre avtalen
-            </Button>
+            <p className="flex flex-wrap items-baseline gap-x-3 text-sm text-black/60">
+              Angrefrist til og med {visDato(tilbud.angrefrist!)}.
+              <Button variant="link" className="underline" onClick={() => setAapen(true)}>
+                Angre avtalen
+              </Button>
+            </p>
           ) : (
             <form
               className="space-y-4"

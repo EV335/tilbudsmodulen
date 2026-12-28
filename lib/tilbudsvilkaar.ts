@@ -54,6 +54,5 @@ Endringer:
 Ekstraarbeid utføres bare når pris er avtalt skriftlig på SMS eller e-post først.
 
 Når jobben er ferdig:
-Vi går gjennom flatene sammen. Mangler meldes skriftlig så snart som mulig. Dette
-begrenser ikke rettighetene du har etter loven.`
+Vi går gjennom flatene sammen. Mangler meldes skriftlig så snart som mulig. Dette begrenser ikke rettighetene du har etter loven.`
 }
