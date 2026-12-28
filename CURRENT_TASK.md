@@ -40,7 +40,7 @@ loggen, punkt 1–58, ligger i git: `git show d82fafe:CURRENT_TASK.md`.
 
 - Faktura-PDF-ene ligger i en åpen mappe. Adressen kan ikke gjettes, men den som har lenken, kan åpne den.
 - Tabellen `public.kunder` er ikke i bruk. Appen bruker `public.customers`.
-- `npm audit` melder om Next 14 og nodemailer 7. Det krever større oppgraderinger, som bør tas for seg selv.
+- `overrides` i package.json holder `postcss` (under next) og `nodemailer` (under next-auth) på trygge versjoner. next-auth 4 støtter offisielt bare nodemailer 7, så innlogging må prøves når en av dem oppgraderes. Fjern dem når pakkene selv krever trygge versjoner.
 - Ingen eksport til regnskapsprogram.
 
 ## Slik jobber vi

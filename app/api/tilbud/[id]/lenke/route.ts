@@ -9,16 +9,17 @@ import { byggInnhold, manglerIFirma } from '@/lib/tilbudslenke'
 import { delTilbud, hentLenke, trekkTilbake } from '@/lib/tilbudslenkeBase'
 import { lesPlan } from '@/lib/plan3d'
 
-type Ctx = { params: { id: string } }
+type Ctx = { params: Promise<{ id: string }> }
 
 const feil = (error: string, status: number) => NextResponse.json({ error }, { status })
 const GODTATT = 'Kunden har godtatt tilbudet. Lag et nytt tilbud hvis noe skal endres.'
 
 export async function GET(_req: Request, { params }: Ctx) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return feil('Unauthorized', 401)
   try {
-    return NextResponse.json(await hentLenke(session.user.id, params.id))
+    return NextResponse.json(await hentLenke(session.user.id, id))
   } catch (err) {
     console.error('Feil i GET lenke:', err)
     return feil('Klarte ikke å hente lenken.', 500)
@@ -26,6 +27,7 @@ export async function GET(_req: Request, { params }: Ctx) {
 }
 
 export async function POST(req: Request, { params }: Ctx) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return feil('Unauthorized', 401)
   try {
@@ -33,7 +35,7 @@ export async function POST(req: Request, { params }: Ctx) {
     const kundetype = body?.kundetype
     if (kundetype !== 'privat' && kundetype !== 'bedrift') return feil('Velg om kunden er privat eller bedrift.', 400)
 
-    const tilbud = await hentTilbud(session.user.id, params.id)
+    const tilbud = await hentTilbud(session.user.id, id)
     if (!tilbud) return feil('Fant ikke tilbudet.', 404)
     const { input, resultat } = tilbud
 
@@ -74,7 +76,7 @@ export async function POST(req: Request, { params }: Ctx) {
       },
       kundetype
     )
-    const lenke = await delTilbud(session.user.id, params.id, innhold)
+    const lenke = await delTilbud(session.user.id, id, innhold)
     return lenke ? NextResponse.json(lenke) : feil(GODTATT, 409)
   } catch (err) {
     console.error('Feil i POST lenke:', err)
@@ -84,11 +86,12 @@ export async function POST(req: Request, { params }: Ctx) {
 
 /** Trekker tilbudet tilbake. Lenken slutter aa virke, og kan deles paa nytt senere. */
 export async function DELETE(_req: Request, { params }: Ctx) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) return feil('Unauthorized', 401)
   try {
-    const trukket = await trekkTilbake(session.user.id, params.id)
-    const lenke = await hentLenke(session.user.id, params.id)
+    const trukket = await trekkTilbake(session.user.id, id)
+    const lenke = await hentLenke(session.user.id, id)
     if (!lenke) return feil('Fant ikke lenken.', 404)
     return trukket ? NextResponse.json(lenke) : feil(GODTATT, 409)
   } catch (err) {

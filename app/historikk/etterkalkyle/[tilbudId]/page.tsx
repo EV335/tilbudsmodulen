@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useSession } from 'next-auth/react'
 import { LagretTilbud } from '@/lib/historikk'
@@ -16,7 +16,8 @@ import TallInput from '@/components/ui/TallInput'
 import Textarea from '@/components/ui/Textarea'
 import Button from '@/components/ui/Button'
 
-export default function EtterkalkylePage({ params }: { params: { tilbudId: string } }) {
+export default function EtterkalkylePage() {
+  const params = useParams<{ tilbudId: string }>()
   const router = useRouter()
   const { status } = useSession()
   const [tilbud, setTilbud] = useState<LagretTilbud | null>(null)

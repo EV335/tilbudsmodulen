@@ -4,7 +4,8 @@ import { authOptions } from '@/lib/auth'
 import { hentKunde, oppdaterKunde, slettKunde, KundeHarFakturaerError, KundeType } from '@/lib/payments'
 import { lesEpost } from '@/lib/epost'
 
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -37,7 +38,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       return NextResponse.json({ error: 'E-postadressen ser ikke riktig ut.' }, { status: 400 })
     }
 
-    const oppdatert = await oppdaterKunde(session.user.id, params.id, {
+    const oppdatert = await oppdaterKunde(session.user.id, id, {
       type: body.type,
       navn,
       epost,
@@ -56,7 +57,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   }
 }
 
-export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params
   const session = await getServerSession(authOptions)
   if (!session?.user?.id) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -65,12 +67,12 @@ export async function DELETE(_req: Request, { params }: { params: { id: string }
   try {
     // Eierskapssjekk før sletting, ellers ville et forsøk på en annen brukers
     // kunde gitt "ok" uten at noe skjedde.
-    const kunde = await hentKunde(session.user.id, params.id)
+    const kunde = await hentKunde(session.user.id, id)
     if (!kunde) {
       return NextResponse.json({ error: 'Fant ikke kunde.' }, { status: 404 })
     }
 
-    await slettKunde(session.user.id, params.id)
+    await slettKunde(session.user.id, id)
     return NextResponse.json({ ok: true })
   } catch (err) {
     if (err instanceof KundeHarFakturaerError) {

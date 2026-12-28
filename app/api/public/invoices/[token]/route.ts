@@ -16,9 +16,10 @@ export const revalidate = 0
 // Ingen sesjon her — public_token (uuid, uggjettbar) ER autentiseringen.
 // Brukes av /betal/[token] slik at en sluttkunde uten konto kan se og
 // betale egen faktura.
-export async function GET(_req: NextRequest, { params }: { params: { token: string } }) {
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params
   try {
-    const faktura = await hentFakturaByPublicToken(params.token)
+    const faktura = await hentFakturaByPublicToken(token)
     if (!faktura) {
       return NextResponse.json({ error: 'Fant ikke faktura.' }, { status: 404 })
     }
