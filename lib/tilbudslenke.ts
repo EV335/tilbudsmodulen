@@ -176,7 +176,7 @@ const kontakt = (f: LenkeFirma) =>
 export function angrerettTekst(f: LenkeFirma): string {
   return `Du har rett til å gå fra denne avtalen innen 14 dager uten å oppgi noen grunn. Angrefristen utløper 14 dager etter dagen avtalen ble inngått.
 
-For å bruke angreretten må du gi oss (${kontakt(f)}) tydelig beskjed om at du går fra avtalen, for eksempel i et brev eller en e-post. Du kan bruke angreskjemaet under, men du må ikke. Du kan også trykke «Angre avtalen» på siden der du godtok tilbudet. Da får du en bekreftelse på e-post med en gang.
+For å bruke angreretten må du gi oss (${kontakt(f)}) tydelig beskjed om at du går fra avtalen, for eksempel i et brev eller en e-post. Du kan bruke angreskjemaet, men du må ikke. Du kan også trykke «Angre avtalen» på siden der du godtok tilbudet. Da får du en bekreftelse på e-post med en gang.
 
 Det er nok at du sender beskjeden før fristen er ute.
 

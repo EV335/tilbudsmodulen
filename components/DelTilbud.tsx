@@ -60,7 +60,7 @@ export default function DelTilbud({ tilbudId, lagre, endret, onGodtatt }: Props)
 
   async function del() {
     try {
-      await navigator.share({ title: 'Tilbud', text: 'Her er tilbudet ditt:', url: lenke!.url })
+      await navigator.share({ title: 'Tilbud', text: 'Hei! Her er tilbudet ditt. Se på det når det passer, og spør meg om du lurer på noe.', url: lenke!.url })
     } catch {
       // Brukeren lukket delemenyen.
     }

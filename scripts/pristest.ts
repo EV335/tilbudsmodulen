@@ -27,6 +27,7 @@ import { erInni, lesPlan, polygonAreal, stablepunkt, storsteFirkant, utvid, visP
 import { fargePaa, fargeTekst, romVegger, settFarge } from '@/lib/farger'
 import { beregnMva } from '@/lib/mva'
 import { erDato, norskDato, plussDager } from '@/lib/dato'
+import { delTilbudstekst, forsteBetaling, trygghet } from '@/lib/tilbudsdeler'
 import { malerVilkaar } from '@/lib/tilbudsvilkaar'
 import {
   angrefrist,
@@ -906,7 +907,7 @@ async function mvaTester() {
   sjekk('tilbudet viser totalen kunden betaler, inkl. mva', t1.includes('Samlet fastpris inkl. mva: kr 22 782,50'))
   sjekk('tilbudet viser mva-belopet', t1.includes('Mva 25 %: kr 4 556,50'))
   sjekk('tilbudet viser summen eks. mva', t1.includes('Sum eks. mva: kr 18 226,-'))
-  sjekk('linjeprisene merkes eks. mva', t1.includes('Omfang (priser eks. mva):'))
+  sjekk('linjeprisene merkes eks. mva', t1.includes('Dette gjør vi (priser eks. mva):'))
   // Fakturaen regner mva av resultat.pris. Ble den inkl. mva, fikk kunden mva to ganger.
   sjekk('prisen som lagres er fortsatt eks. mva', paaToppen.pris === 18226, String(paaToppen.pris))
 
@@ -960,6 +961,7 @@ async function mvaTester() {
   const god = await medAi('Vi maler stua di med sparkling og to strøk på veggene.')
   const medTall = await medAi('Vi maler stua di for bare 10 000 kroner denne uken.')
   const lover = await medAi('Vi maler stua di og gir deg full garanti på arbeidet.')
+  const skryter = await medAi('Vi maler stua di med kvalitetsprodukter og lang erfaring.')
   const tom = await medAi(undefined)
   console.error = stille
   globalThis.fetch = ekteFetch
@@ -970,6 +972,7 @@ async function mvaTester() {
     [god, medTall, tom].every((r) => /Sted: Eksempelveien 1[\s\S]*Rom: Stue[\s\S]*kr 22 782,50/.test(vanligeMellomrom(r.tilbudstekst))))
   sjekk('innledning med tall forkastes', medTall.kilde === 'lokalt-estimat' && !medTall.tilbudstekst.includes('denne uken'))
   sjekk('innledning med løfter forkastes', lover.kilde === 'lokalt-estimat')
+  sjekk('innledning med skryt forkastes', skryter.kilde === 'lokalt-estimat')
   sjekk('manglende innledning gir den faste', tom.tilbudstekst.includes('Takk for forespørselen'))
   sjekk('AI-en faar vite hva jobben er', sendt.includes('Male') || sendt.includes('maling'))
   sjekk('AI-en faar aldri kostnader, navn eller adresse', !/materialkostnad|timepris|timer|margin|Kari|Eksempelveien|\d{3}/i.test(sendt), sendt)
@@ -1147,6 +1150,22 @@ async function oppdragTester() {
   sjekk('tilbudet har betalingsplan og sted', resultat.tilbudstekst.includes('30 % ved avtalt oppstart') && resultat.tilbudstekst.includes('Sted: Eksempelveien 1'))
   const medFrist = await genererTilbud(input, { sats: 25, fristDager: 7 })
   sjekk('tilbudet bruker firmaets betalingsfrist', medFrist.tilbudstekst.includes('Betalingsfrist er 7 dager') && resultat.tilbudstekst.includes('Betalingsfrist er 14 dager'))
+
+  // Kundesiden deler opp teksten. Alt i avtalen maa fortsatt staa der.
+  const medTid = await genererTilbud({ ...input, kundenavn: 'Kari Prøve', varighet: '2 uker', rom: [{ navn: 'Stue', lengde: 5, bredde: 4 }] }, { sats: 25 })
+  const oppdelt = delTilbudstekst(medTid.tilbudstekst)
+  const vist = [...oppdelt.hilsen, ...[...oppdelt.innhold, ...oppdelt.vilkaar].flatMap((d) => [d.tittel === 'Pris' ? '' : d.tittel, ...d.linjer.map((l) => (l.type === 'pris' ? `${l.navn}${l.mengde ?? ''}${l.belop}` : l.tekst))])].join('')
+  const bokstaver = (t: string) => t.replace(/[^a-zæøå0-9,%]/gi, '')
+  sjekk('kundesiden viser hele avtalen, uten hull', bokstaver(vist) === bokstaver(medTid.tilbudstekst.replace(/^TILBUD[^\n]*/, '')), vist)
+  sjekk('hilsenen er bare hilsenen', oppdelt.hilsen[0] === 'Hei Kari Prøve,' && oppdelt.hilsen.length === 2)
+  sjekk('vilkårene samles for seg', oppdelt.vilkaar.map((d) => d.tittel).join() === 'Prisen forutsetter,Betaling,Endringer,Når jobben er ferdig')
+  sjekk('prislinjene kjennes igjen', oppdelt.innhold.flatMap((d) => d.linjer).filter((l) => l.type === 'pris').length === medTid.linjer!.length + 3)
+  sjekk('punktene øverst leses fra avtalen', trygghet(medTid.tilbudstekst).length === 4 && trygghet(medTid.tilbudstekst).includes('Beregnet tid: 2 uker'))
+  const endret = medTid.tilbudstekst.replace('- Alle materialer til arbeidet over\n', '').replace('- 30 % ved avtalt oppstart', '- 30 % ved bestilling')
+  sjekk('siden lover ikke noe som er strøket fra avtalen', !trygghet(endret).join().includes('materialer') && forsteBetaling(endret) === null && forsteBetaling(medTid.tilbudstekst) !== null)
+  sjekk('setning med linjeskift settes sammen', delTilbudstekst('Pris:\nTillegg utover avtalt\nomfang avtales.').innhold[0].linjer.length === 1)
+  sjekk('fritekst uten overskrifter vises som den er', delTilbudstekst('Bare en linje.\n- Punkt').innhold[0].linjer.length === 1 && trygghet('Bare en linje.').length === 0)
+
   const beskrivelse = beskrivelseFraTilbud({ input, resultat })
   sjekk('fakturateksten har arbeid og sted', beskrivelse.includes('helsparkling') && beskrivelse.includes('Sted: Eksempelveien 1'), beskrivelse)
 
@@ -1275,7 +1294,7 @@ function lenkeTester() {
 lenkeTester()
 
 mvaTester().then(fakturaTester).then(oppdragTester).then(() => {
-  const ANTALL = 326
+  const ANTALL = 335
   console.log(feil === 0 ? `\nAlle ${ANTALL} testene passerte.` : `\n${feil} test(er) feilet.`)
   process.exit(feil === 0 ? 0 : 1)
 })
